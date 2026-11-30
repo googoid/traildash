@@ -722,7 +722,7 @@ static void renderTestPattern() {
 }
 
 // ------------------------------------------------------------------ overlays
-// a row along the bottom edge, left to right in screen order: the next screen slides in from the right.
+// a row along the bottom edge, left to right in screen order (swipe left = next).
 // Not on the inclinometer screen: its pitch pointer sits right there whenever the car is level.
 static void pageDots(const UiState& s) {
   if (s.screen == SCREEN_DUAL) return;
