@@ -38,6 +38,11 @@
 // Probe: log the Toyota gear / selector data blocks to /incl/probe.txt when they change
 #define OBD_PROBE            1       // config.txt: obd_probe
 
+// EcoFlow Delta 2 power station over BLE (power screen). It allows one BLE connection:
+// close the EcoFlow app (or turn the phone's Bluetooth off) for TrailDash to connect.
+#define EF_STALE_MS          5000    // no heartbeat for this long -> values show "--"
+#define EF_NO_DATA_MS        15000   // connected but no readable frame this long -> reconnect
+
 // Speed comparison screen: car (OBD) vs GPS
 #define CMP_MIN_KMH          20.f    // average only above this (GPS speed is noisy when slow)
 #define SPEED_CORRECTION_PCT 0.f     // car (OBD) speed correction, % (config.txt: speed_correction)

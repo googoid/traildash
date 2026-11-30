@@ -1,6 +1,6 @@
 // TrailDash car dash display for the Waveshare ESP32-S3-Touch-LCD-2.8C
 //
-//  Tap            next screen   (dual gauge -> speed -> peaks)
+//  Tap            next screen   (speed -> engine -> inclinometer -> peaks -> speed check -> power)
 //  Hold 2 s       set level (park on flat ground first; stored in flash, screen blinks)
 //                 on the speed screen: reset max speed + trip A instead,
 //                 on the engine screen: reset trip B + its average fuel use
@@ -23,6 +23,7 @@
 #include "gfx.h"
 #include "ble.h"
 #include "obd.h"
+#include "ecoflow.h"
 #include "remote.h"
 #include "settings.h"
 #include "storage.h"
@@ -351,6 +352,21 @@ static void sensorTask(void*) {
       else if (c == 'v')
         Serial.printf("[state] screen %u, trip A %.2f km, max %.0f km/h, trip B %.2f km, fuel %.2f L over %.2f km, "
                       "compared %.2f km\n", sh.screen, sh.tripKm, sh.maxKmh, sh.tripBKm, sh.fuelL, sh.fuelKm, sh.cmpGpsKm);
+      else if (c == 'e') ecoflow::printStatus();
+      else if (c == 'u') {   // "u<digits>": EcoFlow account user ID (saved to config.txt like a phone app change)
+        char line[48] = "ecoflow_user=";
+        size_t n = strlen(line);
+        uint32_t t0 = millis();
+        while (n < sizeof line - 1 && millis() - t0 < 500) {
+          int d = Serial.read();
+          if (d < 0) { delay(2); continue; }
+          if (d == '\n' || d == '\r') break;
+          line[n++] = (char)d;
+        }
+        line[n] = 0;
+        settings::update(line);
+        Serial.printf("[ef] ecoflow_user %s\n", cfg.ecoflowUser[0] ? "set" : "cleared");
+      }
       else if (c == 's') storage::listFiles();
       else if (c == 'o') storage::printFile("obd.txt", 32 * 1024);
       else if (c == 'b') {   // "b" = end of the probe log, "b<KB>" = that many KB from its end
@@ -462,6 +478,22 @@ static void renderTask(void*) {
       st.cmpPct = enough ? (sh.cmpObdKm * corr / sh.cmpGpsKm - 1.f) * 100.f : -999;   // with the correction
       st.cmpSuggestPct = enough ? (sh.cmpGpsKm / sh.cmpObdKm - 1.f) * 100.f : -999;
       st.speedCorrPct = cfg.speedCorrPct;
+    }
+    {   // EcoFlow Delta 2 (power screen)
+      const ecoflow::Data e = ecoflow::latest();
+      const uint32_t nowMs = millis();
+      const bool pd = e.pdMs && nowMs - e.pdMs < EF_STALE_MS, ems = e.emsMs && nowMs - e.emsMs < EF_STALE_MS;
+      st.efState = e.state;
+      st.efNote = e.note;
+      // not live: the level from the advertisement (no power, times or limit then)
+      st.efSoc = pd || ems ? e.soc : e.advMs && nowMs - e.advMs < 120000 ? e.advSoc : -1;
+      st.efInW = pd ? e.inW : -1;
+      st.efOutW = pd ? e.outW : -1;
+      st.efAcInW = pd ? e.acInW : -1;
+      st.efDcInW = pd ? e.dcInW : -1;
+      st.efLimit = ems ? e.chargeLimit : -1;
+      const bool charging = pd && e.inW > 0 && e.inW >= e.outW;
+      st.efMinutes = !ems ? -1 : charging ? e.minToFull : e.minToEmpty;
     }
     // heading: ease along the shortest way round, so the compass ring turns smoothly
     if (sh.courseDeg < 0) st.courseDeg = -1;
@@ -635,6 +667,8 @@ static void storageTask(void*) {
       if (n) storage::appendText("obd.txt", ob, n);
       n = ob ? obd::takeProbe(ob, 4096) : 0;
       if (n) storage::appendText("probe.txt", ob, n, 32u << 20);
+      n = ob ? ecoflow::takeLog(ob, 4096) : 0;
+      if (n) storage::appendText("ecoflow.txt", ob, n);
     }
   }
 }
@@ -695,7 +729,8 @@ void setup() {
   // and the BT controller. From here on, ordinary mallocs above 256 B (NimBLE client, FILE
   // buffers, std::string...) go to PSRAM; DMA buffers ask for internal memory explicitly.
   heap_caps_malloc_extmem_enable(256);
-  obd::begin();   // BLE central: OBD adapter (no flash access)
+  obd::begin();       // BLE central: OBD adapter (no flash access)
+  ecoflow::begin();   // BLE central: EcoFlow Delta 2, shares the OBD scan
   // stack in PSRAM: this task never runs while flash is written (it only exists with a card)
   if (storage::mounted())
     xTaskCreatePinnedToCoreWithCaps(storageTask, "sd", 6144, nullptr, 1, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

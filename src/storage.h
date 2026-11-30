@@ -6,6 +6,7 @@
 //  /incl/logs/NNNNN.csv      drive log, one file per power-up
 //  /incl/obd.txt             OBD adapter diagnostics (connection, protocol, supported PIDs)
 //  /incl/probe.txt           raw Toyota mode-21 replies while probing (config.txt: obd_probe)
+//  /incl/ecoflow.txt         EcoFlow Delta 2 diagnostics (advertisement, services, first frames)
 //
 // Unlike the internal flash, the SD card can be written while the display runs.
 // Records are written alternately to two files with a sequence number and a

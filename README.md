@@ -22,6 +22,8 @@ OBD screens with most OBD-II cars through an ELM327 adapter.
 - **Engine screen** — rpm, coolant, battery voltage, instant and average fuel use from the MAF sensor.
 - **Speed check** — compares the car's speed to GPS and tells you the speedometer / tyre-size
   correction to enter.
+- **Power station** — charge level, charging and output power and time to full / empty of an
+  EcoFlow Delta 2, read directly over Bluetooth (no cloud, works without internet).
 - **Drive logs and settings on microSD**; settings also editable live from the iPhone app.
 - **Smooth UI** — custom antialiased vector renderer, DMA-composited frames; a PC
   preview tool renders every screen without hardware.
@@ -35,6 +37,7 @@ OBD screens with most OBD-II cars through an ELM327 adapter.
 | [Waveshare ESP32-S3-Touch-LCD-2.8C](https://www.waveshare.com/esp32-s3-touch-lcd-2.8c.htm) | the display: round 2.8" 480×480 IPS, touch, PSRAM, microSD slot |
 | Seeed Studio XIAO ESP32-C6 + MPU-6050 or MPU-6500 (GY-521 board) | remote tilt sensor, 4 wires |
 | ELM327 **BLE** OBD-II adapter (e.g. Vgate iOS-Vlink) | optional: car speed, rpm, gear, engine data |
+| EcoFlow Delta 2 | optional: power screen |
 | iPhone | optional: GPS speed, live settings (`ios/`, SwiftUI) |
 | microSD card (FAT32) | optional: settings, trips, drive logs |
 | 3D printer, PETG or ASA | optional: `enclosure/` |
@@ -54,7 +57,7 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 
 | Action | Effect |
 |---|---|
-| Tap | Next screen: speed → engine → inclinometer → peaks → speed check. The screen shown is remembered across power-ups (SD card). |
+| Tap | Next screen: speed → engine → inclinometer → peaks → speed check → power. The screen shown is remembered across power-ups (SD card). |
 | Swipe left / right | Next / previous screen |
 | Hold 2 s | **Set level** — park on flat ground first. The screen blinks off briefly while it is saved. |
 | Hold 2 s on the speed screen | Reset max speed and trip (A) |
@@ -121,6 +124,41 @@ Debug builds started with the launch argument `-demoDevice` show the screen with
 
 Protocol (service/characteristic UUIDs, 10-byte packet, settings text, action bytes) is documented in `src/ble.h`.
 
+## EcoFlow Delta 2 — power screen
+
+The last screen shows a Delta 2's charge level (ring and %), the power going in (green while
+charging) and out, the time to full or empty as the unit estimates it, where the charge comes from
+(AC, or the XT60 input: car charger / solar) and the charge limit set in the EcoFlow app (tick on the ring).
+All read directly over Bluetooth (`src/ecoflow.cpp`), no cloud.
+
+- **Charge level** needs no setup: the Delta 2 (serial `R331…` / `R335…`) puts it in its Bluetooth
+  advertisement, so it shows without connecting (*LEVEL ONLY*).
+- **Power and times** need a connection. Current Delta 2 firmware encrypts it (encryption type 7):
+  TrailDash then does the EcoFlow handshake and logs in with the **user ID of the EcoFlow account**
+  the unit is registered to. Put it in `config.txt` as `ecoflow_user = 1234567890123456789`, or send
+  `u1234567890123456789` over serial. Without it TrailDash never connects.
+  To find the ID, log in to EcoFlow's API with your account (run it yourself; EU accounts may need
+  `api-e.ecoflow.com`):
+  ```sh
+  curl -s https://api.ecoflow.com/auth/login -H 'Content-Type: application/json' \
+    -d '{"email":"YOU@EXAMPLE.COM","password":"'"$(printf %s 'YOUR-PASSWORD' | base64)"'","scene":"IOT_APP","userType":"ECOFLOW","appVersion":"1.0.0","oauth":{"bundleId":"com.ef.EcoFlow"}}' \
+    | grep -o '"userId":"[0-9]*"'
+  ```
+- The Delta 2 takes **one Bluetooth connection**: while TrailDash is connected the EcoFlow app
+  can't reach it over Bluetooth (Wi-Fi still works), and while the app is connected the unit
+  doesn't advertise at all (*LOOKING FOR DELTA 2*). After a refused login TrailDash leaves it
+  alone for 10 minutes.
+- Protocol: frames and fields in `src/ecoflow_proto.h`, from the community reverse engineering
+  ([ha-ef-ble](https://github.com/rabits/ha-ef-ble),
+  [ecoflow-api-py](https://github.com/anton-ptashnik/ecoflow-api-py),
+  [ecoflow-bt-reverse-engineering](https://github.com/nielsole/ecoflow-bt-reverse-engineering)).
+  The handshake's key table (`src/ecoflow_keydata.h`) comes from ha-ef-ble (Apache 2.0,
+  `licenses/ha-ef-ble-LICENSE`); the secp160r1 key exchange uses micro-ecc (BSD, vendored in
+  `lib/ef_uecc` with renamed symbols, as NimBLE has its own copy).
+- Diagnostics: `/incl/ecoflow.txt` (and serial) logs the advertisement, GATT services, handshake
+  steps and the first raw bytes; serial `e` prints the current values and raw heartbeats.
+- Host test of the frame code against frames captured from a real unit: `tools/test/run.sh`.
+
 ## Remote IMU (`remote/`) — the tilt sensor
 
 Pitch and roll come from a separate sensor — Seeed **XIAO ESP32-C6** + **MPU-6050/6500** (GY-521
@@ -154,6 +192,7 @@ computer and restart. The card also stores:
 | `/incl/rlevel_a.txt`, `rlevel_b.txt` | level reference (of the remote IMU) |
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, drive log counter |
 | `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B |
+| `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
 | `/incl/probe.txt` | OBD probe (`obd_probe = 1`, Toyota only): the gear / selector data blocks (21DA, 21E6, 21D9), each reply logged when it changes (also printed to serial), with speed / rpm / throttle / gear / selector |
 
 Records are written alternately to the `_a`/`_b` file with a sequence number and checksum, so a power
@@ -164,7 +203,7 @@ nothing else is kept. A level reference already in flash is copied to a new card
 Without a card reader, over USB serial: `s` lists the files, `o` prints the end of `obd.txt`,
 `b` the end of `probe.txt` (`b500` = its last 500 KB),
 `c21` prints drive log 21, `v` prints the current screen, trips, fuel and comparison totals.
-`t` resets trip A + max, `T` trip B + average fuel.
+`t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `u<digits>` sets `ecoflow_user`.
 
 ## How it works
 

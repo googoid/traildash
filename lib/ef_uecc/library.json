@@ -1,0 +1,7 @@
+{
+  "name": "ef_uecc",
+  "version": "1.0.0",
+  "description": "micro-ecc with prefixed symbols, secp160r1 only (EcoFlow BLE handshake)",
+  "license": "BSD-2-Clause",
+  "build": { "srcFilter": ["+<ef_uecc.c>"] }
+}

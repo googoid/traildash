@@ -19,6 +19,7 @@ struct Settings {
   float redlineRpm = ENGINE_REDLINE_RPM;    // rev gauge red zone
   bool obdProbe = OBD_PROBE;           // log Toyota mode-21 data blocks to probe.txt
   float speedCorrPct = SPEED_CORRECTION_PCT;   // car (OBD) speed x (1 + this / 100)
+  char ecoflowUser[24] = "";          // EcoFlow account user ID (encrypted Delta 2 firmware), digits
 };
 extern Settings cfg;
 

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum Screen : uint8_t { SCREEN_SPEED = 0, SCREEN_ENGINE, SCREEN_DUAL, SCREEN_PEAKS, SCREEN_COMPARE, SCREEN_COUNT };
+enum Screen : uint8_t { SCREEN_SPEED = 0, SCREEN_ENGINE, SCREEN_DUAL, SCREEN_PEAKS, SCREEN_COMPARE, SCREEN_POWER, SCREEN_COUNT };
 enum NavState : uint8_t { NAV_NO_PHONE = 0, NAV_NO_FIX, NAV_LIVE, NAV_OBD };   // NAV_OBD: speed from the car
 
 struct UiState {
@@ -44,6 +44,14 @@ struct UiState {
   float cmpPct = -999;                  // corrected car vs GPS over that distance, % (+ = car reads high)
   float cmpSuggestPct = -999;           // speed_correction that would make it 0
   float speedCorrPct = 0;               // speed_correction now
+  // power screen (EcoFlow Delta 2); < 0 = not available
+  uint8_t efState = 0;                  // ecoflow::State: 0 not connected, 1 connecting, 2 connected (login / waiting), 3 live, 4 failed
+  const char* efNote = nullptr;         // why it isn't live, lower case, < 27 chars (null = nothing to say)
+  float efSoc = -1;                     // charge level, % (live, or from the advertisement)
+  int efInW = -1, efOutW = -1;          // total input (charging) / output, W
+  int efAcInW = -1, efDcInW = -1;       // input split: AC charger / XT60 (car, solar)
+  int efMinutes = -1;                   // to full while charging, to empty while discharging
+  int efLimit = -1;                     // charge limit, %
   // boot splash (when splash1 != nullptr)
   const char* splash1 = nullptr;
   const char* splash2 = nullptr;

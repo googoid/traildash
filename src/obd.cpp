@@ -1,6 +1,7 @@
 #include "obd.h"
 #include "config.h"
 #include "settings.h"
+#include "ecoflow.h"
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <ctype.h>
@@ -87,6 +88,7 @@ static bool nameMatches(const std::string& n) {
 
 class ScanCb : public NimBLEScanCallbacks {
   void onResult(const NimBLEAdvertisedDevice* d) override {
+    ecoflow::onAdvert(d);   // one scan for both centrals (NimBLE has a single scan)
     if (found || !d->haveName()) return;
     if (!nameMatches(d->getName())) return;
     olog("[obd] found \"%s\" %s rssi %d\n", d->getName().c_str(),

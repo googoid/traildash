@@ -64,7 +64,28 @@ int main(int argc, char** argv) {
     {"engine_hold",   mk(SCREEN_ENGINE, 0.f, 0.f)},
     {"speed_fast",    mk(SCREEN_SPEED, 0.f, 0.f)},
     {"speed_longtrip", mk(SCREEN_SPEED, 0.f, 0.f)},
+    {"power_charging", mk(SCREEN_POWER, 0.f, 0.f)},
+    {"power_discharging", mk(SCREEN_POWER, 0.f, 0.f)},
+    {"power_low",     mk(SCREEN_POWER, 0.f, 0.f)},
+    {"power_search",  mk(SCREEN_POWER, 0.f, 0.f)},
+    {"power_levelonly", mk(SCREEN_POWER, 0.f, 0.f)},
+    {"power_failed",  mk(SCREEN_POWER, 0.f, 0.f)},
   };
+  {   // charging from the car while driving, 1 h 25 to full
+    UiState& e = shots[21].s;
+    e.efState = 3; e.efSoc = 64; e.efInW = 312; e.efOutW = 35; e.efAcInW = 0; e.efDcInW = 312; e.efMinutes = 85; e.efLimit = 90;
+  }
+  {   // fridge running at camp
+    UiState& e = shots[22].s;
+    e.efState = 3; e.efSoc = 47.6f; e.efInW = 0; e.efOutW = 58; e.efAcInW = 0; e.efDcInW = 0; e.efMinutes = 1010; e.efLimit = 100;
+  }
+  {
+    UiState& e = shots[23].s;
+    e.efState = 3; e.efSoc = 8; e.efInW = 0; e.efOutW = 420; e.efMinutes = 9; e.efLimit = 100;
+  }
+  shots[24].s.efState = 0;
+  shots[25].s.efState = 0; shots[25].s.efSoc = 97; shots[25].s.efNote = "ecoflow_user not set";
+  shots[26].s.efState = 4; shots[26].s.efSoc = 97; shots[26].s.efNote = "login: wrong ecoflow_user";
   {   // both trips in the thousands
     UiState& e = shots[20].s;
     e.nav = NAV_OBD; e.speedKmh = 98; e.maxKmh = 164; e.tripKm = 1846.3f; e.tripBKm = 8752.9f; e.avgL100 = 15.8f;

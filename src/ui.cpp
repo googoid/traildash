@@ -690,6 +690,100 @@ static void renderCompare(const UiState& s) {
   }
 }
 
+// EcoFlow Delta 2: charge level as a ring round the edge, charging / output power below.
+static constexpr float PW_A0 = -135, PW_A1 = 135, PW_R0 = 216, PW_R1 = 230;
+static float pwDeg(float pct) { return PW_A0 + (PW_A1 - PW_A0) * clampf(pct / 100.f, 0, 1); }
+
+static void fmtMinutes(char* b, size_t n, int m) {
+  if (m >= 60) snprintf(b, n, "%d h %02d min", m / 60, m % 60);
+  else snprintf(b, n, "%d min", m);
+}
+
+static void renderPower(const UiState& s) {
+  char b[48], t[24];
+  const bool live = s.efState == 3 && s.efSoc >= 0;
+  const bool level = s.efSoc >= 0;   // live, or from the advertisement (no power then)
+  const bool charging = live && s.efInW > 0 && s.efInW >= s.efOutW;
+
+  gfx.text(font_small, "DELTA 2", CX, 92, ACCENT, 0);
+  gfx.line(190, 104, 290, 104, 1.2f, Paint(ACCENT, 0.35f));
+
+  // ring: track, 25 % ticks, level, charge limit
+  gfx.arc(CX, CY, PW_R0, PW_R1, PW_A0, PW_A1, Paint(0x17212C));
+  for (int p = 25; p < 100; p += 25) radialLine(PW_R0 - 10, PW_R0 - 3, pwDeg(p), 1.6f, Paint(TICK2));
+  uint32_t lc = !level ? FAINT : charging ? GREEN : s.efSoc < 10 ? RED : s.efSoc < 20 ? AMBER : ACCENT;
+  if (level && s.efSoc > 0.5f) gfx.arc(CX, CY, PW_R0, PW_R1, PW_A0, pwDeg(s.efSoc), Paint(lc));
+  if (live && s.efLimit > 0 && s.efLimit < 100) radialLine(PW_R0 - 6, PW_R1 + 4, pwDeg(s.efLimit), 2.4f, Paint(TXT));
+  gfx.text(font_tiny, "0", CX - 112, 412, DIM, 0);
+  gfx.text(font_tiny, "100", CX + 112, 412, DIM, 0);
+
+  // charge level
+  if (level) snprintf(b, sizeof b, "%d", (int)lroundf(s.efSoc));
+  else snprintf(b, sizeof b, "--");
+  const float w = gfx.textWidth(font_giant, b), x = CX - 12;
+  gfx.text(font_giant, b, x, 236, level ? TXT : FAINT, 0);
+  gfx.text(font_big, "%", x + w / 2 + 4, 236, level ? DIM : FAINT, -1);
+
+  // status line, with the time to full / empty (or a hint) under it; texts stay under 27 chars
+  uint32_t sc = DIM;
+  const char* status = "NO DATA";
+  const char* hint = s.efNote;
+  switch (s.efState) {
+    case 0:
+      if (level) status = "LEVEL ONLY";
+      else { status = "LOOKING FOR DELTA 2"; if (!hint) hint = "close the EcoFlow app"; }
+      break;
+    case 1:  status = "CONNECTING"; break;
+    case 2:  status = "CONNECTED"; break;
+    case 4:  status = "NOT CONNECTED"; sc = AMBER; break;
+    default:
+      if (!live) break;
+      if (charging) {
+        sc = GREEN;
+        if (s.efLimit > 0 && s.efSoc >= s.efLimit - 0.5f) status = "CHARGED TO LIMIT";
+        else {
+          status = "CHARGING";
+          if (s.efMinutes > 0) { fmtMinutes(t, sizeof t, s.efMinutes); snprintf(b, sizeof b, "full in %s", t); hint = b; }
+        }
+      } else if (s.efOutW > 0) {
+        status = "DISCHARGING";
+        sc = s.efSoc < 20 ? lc : TXT;
+        if (s.efMinutes > 0) { fmtMinutes(t, sizeof t, s.efMinutes); snprintf(b, sizeof b, "%s left", t); hint = b; }
+      } else status = "IDLE";
+  }
+  gfx.text(font_small, status, CX, 274, sc, 0);
+  if (hint) gfx.text(font_tiny, hint, CX, 296, live ? DIM : 0x7A8896, 0);
+
+  // power in | out
+  gfx.line(CX, 312, CX, 392, 1.2f, Paint(FAINT));
+  const float col[2] = {CX - 78, CX + 78};
+  const char* label[2] = {"INPUT", "OUTPUT"};
+  const int v[2] = {live ? s.efInW : -1, live ? s.efOutW : -1};
+  for (int i = 0; i < 2; i++) {
+    gfx.text(font_tiny, label[i], col[i], 326, DIM, 0);
+    if (v[i] >= 0) snprintf(b, sizeof b, "%d", v[i]);
+    else snprintf(b, sizeof b, "--");
+    const uint32_t c = v[i] < 0 ? FAINT : i == 0 && v[i] > 0 ? GREEN : TXT;
+    gfx.text(font_big, b, col[i], 374, c, 0);
+    gfx.text(font_tiny, "W", col[i], 392, DIM, 0);
+  }
+
+  // where the charge comes from, and the limit
+  const char* from = nullptr;
+  if (live && s.efInW > 0 && s.efAcInW >= 0 && s.efDcInW >= 0)
+    from = s.efAcInW > 0 && s.efDcInW > 0 ? "AC + CAR/SOLAR" : s.efAcInW > 0 ? "FROM AC" : s.efDcInW > 0 ? "FROM CAR/SOLAR" : nullptr;
+  char lim[16] = "";
+  if (live && s.efLimit > 0 && s.efLimit < 100) snprintf(lim, sizeof lim, "LIMIT %d%%", s.efLimit);
+  if (from && lim[0]) {
+    const float gap = 18, w1 = gfx.textWidth(font_tiny, from), w2 = gfx.textWidth(font_tiny, lim);
+    const float x0 = CX - (w1 + gap + w2) / 2;
+    gfx.text(font_tiny, from, x0, 426, DIM, -1);
+    gfx.text(font_tiny, lim, x0 + w1 + gap, 426, DIM, -1);
+  } else if (from || lim[0]) {
+    gfx.text(font_tiny, from ? from : lim, CX, 426, DIM, 0);
+  }
+}
+
 // Display diagnostics: single-pixel lines, per-channel ramps, AA shapes.
 static void renderTestPattern() {
   gfx.rect(0, 0, 480, 480, Paint(0x000000));
@@ -806,7 +900,8 @@ const uint16_t* background(const UiState& s) {
   switch (s.screen) {
     case SCREEN_DUAL:   return d ? bgDualD : bgDual;
     case SCREEN_PEAKS:
-    case SCREEN_COMPARE: return d ? bgPlainD : bgPlain;
+    case SCREEN_COMPARE:
+    case SCREEN_POWER:   return d ? bgPlainD : bgPlain;
     case SCREEN_SPEED:  return d ? bgSpeedD : bgSpeed;
     case SCREEN_ENGINE: return d ? bgEngineD : bgEngine;
     default:            return nullptr;   // drawn procedurally
@@ -827,6 +922,7 @@ void prepare(const UiState& s) {
       case SCREEN_SPEED:   renderSpeed(s); break;
       case SCREEN_ENGINE:  renderEngine(s); break;
       case SCREEN_COMPARE: renderCompare(s); break;
+      case SCREEN_POWER:   renderPower(s); break;
       default: break;
     }
     overlays(s);

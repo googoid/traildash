@@ -66,6 +66,12 @@ static void applyOne(const char* k, const char* v, void* p) {
   } else if (!strcmp(k, "redline")) s.redlineRpm = clampf(f, 2000, ENGINE_GAUGE_RPM);
   else if (!strcmp(k, "obd_probe")) s.obdProbe = f != 0;
   else if (!strcmp(k, "speed_correction")) s.speedCorrPct = clampf(roundf(f * 10) / 10, -20, 20);
+  else if (!strcmp(k, "ecoflow_user")) {   // digits only
+    size_t j = 0;
+    for (size_t i = 0; v[i] && j < sizeof s.ecoflowUser - 1; i++)
+      if (isdigit((unsigned char)v[i])) s.ecoflowUser[j++] = v[i];
+    s.ecoflowUser[j] = 0;
+  }
   else {
     if (c.unknown) c.unknown(k);
     return;
@@ -150,10 +156,14 @@ size_t format(char* out, size_t size) {
       "\n"
       "# Car (OBD) speed correction, %%: the car's speed is multiplied by 1 + this / 100.\n"
       "# +8 = the car shows 8 %% too little. The speed check screen suggests a value.\n"
-      "speed_correction = %g\n",
+      "speed_correction = %g\n"
+      "\n"
+      "# EcoFlow Delta 2 with encrypted Bluetooth: the user ID of the EcoFlow account it is\n"
+      "# registered to (digits). Empty = show only its charge level, without connecting.\n"
+      "ecoflow_user = %s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
       (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.obdName, cfg.remoteForward,
-      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct);
+      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct, cfg.ecoflowUser);
   return n < 0 ? 0 : (size_t)n;
 }
 
