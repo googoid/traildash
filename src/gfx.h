@@ -54,7 +54,7 @@ class Path {
  public:
   static constexpr int MAXPTS = 1400;
   static constexpr int MAXCONT = 48;
-  void clear() { n_ = 0; nc_ = 0; open_ = false; }
+  void clear() { if (!x_) alloc(); n_ = 0; nc_ = 0; open_ = false; }
   void moveTo(float x, float y);
   void lineTo(float x, float y);
   void close() { open_ = false; }
@@ -70,10 +70,12 @@ class Path {
   void line(float x0, float y0, float x1, float y1, float w);
 
   int n_ = 0, nc_ = 0;
-  float x_[MAXPTS], y_[MAXPTS];
+  float* x_ = nullptr;   // MAXPTS each, in PSRAM (only touched while a frame is recorded)
+  float* y_ = nullptr;
   int16_t cstart_[MAXCONT + 1];
  private:
   bool open_ = false;
+  void alloc();
 };
 
 // ---------- canvas ----------

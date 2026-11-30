@@ -44,10 +44,30 @@ static inline uint16_t blend565(uint16_t dst, uint16_t src, uint32_t a5) {  // a
   return (uint16_t)((r >> 16) | r);
 }
 
+// ------------------------------------------------------------------ PSRAM for tables used while recording
+// Internal RAM is short (BLE links need it); what is only touched while a frame's display
+// list is built (not per pixel) lives in PSRAM. Falls back to internal RAM.
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+static void* extAlloc(size_t n) {
+  void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
+}
+#else
+#include <stdlib.h>
+static void* extAlloc(size_t n) { return malloc(n); }
+#endif
+
+void Path::alloc() {
+  x_ = (float*)extAlloc(MAXPTS * sizeof(float));
+  y_ = (float*)extAlloc(MAXPTS * sizeof(float));
+}
+
 // ------------------------------------------------------------------ fast trig
-static float SIN_T[1025];
+static float* SIN_T = nullptr;   // 1025 entries
 static bool sinInit = false;
 static void initSin() {
+  SIN_T = (float*)extAlloc(1025 * sizeof(float));
   for (int i = 0; i <= 1024; i++) SIN_T[i] = sinf(2.f * (float)M_PI * i / 1024.f);
   sinInit = true;
 }
