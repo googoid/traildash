@@ -19,9 +19,11 @@ the insert pushes into the speedometer opening of the cluster bezel:
   don't press on its rounded front edge (that pushed the prototypes back out).
   The sleeve runs on past the snap hooks to carry them (they take openings ~123 to ~133 mm, so the photo estimate
   of the opening does not have to be exact)
-- three snap hooks hold the enclosure; their catches sit in pockets in its back
-  edge, flush with the back (that also keys its rotation). Push it in from the back until it clicks,
-  spread the hooks to take it out (needed for BOOT/RST and the battery switch).
+- four snap hooks (top, bottom, sides) hold the enclosure; their catches sit in pockets
+  in its back edge, flush with the back (that also keys its rotation). Push it in from the
+  back until it clicks; a firm pull takes it out (the holding faces lean back), needed for
+  the SD card, BOOT/RST and the battery switch. The bottom hook sits on the dash's flat
+  and can't bend in the car: snap the enclosure in or out with the insert out of the dash.
   The hooks bend outward while the enclosure goes in, so no spring may run over
   a hook (on the first prototype that snapped the two lower springs off);
   check() verifies this
@@ -56,7 +58,7 @@ FLANGE_OVER = 3.0      # flange bottom runs this far below the opening's flat
 # ---------------- insert ----------------
 FIT        = 0.20                      # radial clearance around the enclosure
 BORE_R     = E.OUT_R + FIT             # 50.53
-TUBE_T     = 1.8
+TUBE_T     = 2.4                       # sleeve wall (hook arms taper from this)
 TUBE_R     = BORE_R + TUBE_T
 FLAT_CLEAR = 0.3                       # insert bottom sits this far above the flat
 SHIFT      = TUBE_R + FLAT_CLEAR - FLAT_Y   # display centre above opening centre
@@ -68,7 +70,7 @@ SHOE_Y     = OY - FLAT_Y + FLAT_CLEAR  # insert bottom face (y)
 # that leaves a thin crescent of the opening (up to ~2 mm) uncovered at the lower
 # corners, which is accepted.
 RING_R     = 66.0
-SHOE_W     = 30.0                      # width of the flat bottom pad (between the lower hooks)
+SHOE_W     = 22.0                      # flat bottom pad; the bottom hook's taper cut splits it in two
 LIP_IN_R   = E.POCKET_R + 0.3          # front lip covers the enclosure rim only
 LIP_T      = 1.2                       # lip thickness in front of the enclosure
 FLANGE_T   = 2.6
@@ -89,17 +91,21 @@ SPR_FULL   = 5.0                       # full-height part (presses on the wall) 
 SPR_TAPER  = 6.0                       # ... then the lead-in taper toward the back
 SPR_H      = SPR_FULL + SPR_TAPER
 SPR_FREE_R = OPEN_D / 2 + 2.5          # free tip radius about the opening centre
-# (root, sweep, start depth behind the flange) -- mirror pairs, the top ones deepest
-SPRINGS    = [(-29, 31, 12.0), (6, 32, 15.0), (42, 36, 18.0),
-              (209, -31, 12.0), (174, -32, 15.0), (138, -36, 18.0)]
+# (root, sweep, start depth behind the flange) -- mirror pairs, the top ones deepest;
+# between the hooks (0, 90, 180) and above the USB windows
+SPRINGS    = [(-30, 22, 12.0), (11, 30, 15.0), (46, 32, 18.0),
+              (210, -22, 12.0), (169, -30, 15.0), (134, -32, 18.0)]
 LEAD       = 1.0                       # lead-in: tip radius drops 1 mm per mm depth
 
 # snap hooks
-HOOK_ANG   = E.SNAP_ANG                # lower two beside the flat shoe, away from springs
+HOOK_ANG   = E.SNAP_ANG                # top, bottom, sides
 HOOK_W     = E.SNAP_W                  # arm width (mm along the tube)
 HOOK_SLOT  = 1.2
+HOOK_TIP_T = 1.2                       # arm tapers from the sleeve wall (root) to this at the catch
+HOOK_RELEASE = 35.0                     # holding face lean (deg): pulls out instead of snapping off
+HOOK_POCKET_FLOOR = E.BACK - E.SNAP_DEPTH   # floor of the enclosure's pocket
+HOOK_RELIEF = 2.4                       # round hole at each slot end: no sharp notch at the arm root
 HOOK_FROM  = HOOK_END - 16.65           # arm free length starts here
-HOOK_CATCH = HOOK_END - HOOK_H          # catch face just behind the pocket floor
 HOOK_IN    = E.SNAP_CATCH_IN           # catch protrudes this far inward
 # the sleeve runs on past the hooks to carry the deep springs
 TUBE_END   = max(HOOK_END, FLANGE_BACK + max(s[2] for s in SPRINGS) + SPR_H + 0.5)
@@ -173,9 +179,26 @@ def hook(ang):
     slot = math.degrees(HOOK_SLOT / TUBE_R)
     cut = (sector(BORE_R - 1, TUBE_R + 1, ang - half - slot, ang - half, HOOK_FROM, TUBE_END + 1)
            .union(sector(BORE_R - 1, TUBE_R + 1, ang + half, ang + half + slot, HOOK_FROM, TUBE_END + 1)))
-    # catch: flat face toward the front, ramp toward the back
+    for a in (ang - half - slot / 2, ang + half + slot / 2):
+        d = cq.Vector(math.cos(math.radians(a)), math.sin(math.radians(a)), 0)
+        cut = cut.union(cq.Workplane("XY").add(cq.Solid.makeCylinder(
+            HOOK_RELIEF / 2, TUBE_R - BORE_R + 2, d * (BORE_R - 1) + cq.Vector(0, 0, HOOK_FROM), d)))
+    # taper the arm on the outside: full sleeve wall at the root -> HOOK_TIP_T at the
+    # catch (lower peak strain at the root than a uniform arm, and no step there)
+    tip_r = BORE_R + HOOK_TIP_T
+    prof = [(TUBE_R, HOOK_FROM), (tip_r, HOOK_END), (tip_r, TUBE_END + 1),
+            (TUBE_R + 1, TUBE_END + 1), (TUBE_R + 1, HOOK_FROM)]
+    th = (cq.Workplane("XZ").polyline(prof).close()
+          .revolve(2 * (half + slot) + 2, (0, 0, 0), (0, 1, 0)))
+    st = ang - half - slot - 1 if th.val().BoundingBox().ymax > 1e-6 else ang + half + slot + 1
+    cut = cut.union(th.rotate((0, 0, 0), (0, 0, 1), st))
+    # catch: holding face leans back HOOK_RELEASE deg so a firm pull releases the
+    # enclosure instead of breaking a hook; ramp toward the back for snapping in
     a0, a1 = ang - half + 0.5, ang + half - 0.5
-    prof = [(BORE_R + 0.01, HOOK_CATCH), (BORE_R - HOOK_IN, HOOK_CATCH),
+    t = math.tan(math.radians(HOOK_RELEASE))
+    face_out = HOOK_POCKET_FLOOR + 0.05          # face depth where it meets the enclosure's outside
+    prof = [(BORE_R + 0.01, face_out - (FIT + 0.01) * t),
+            (BORE_R - HOOK_IN, face_out + (HOOK_IN - FIT) * t),
             (BORE_R - 0.3, HOOK_END), (BORE_R + 0.01, HOOK_END)]
     catch = (cq.Workplane("XZ").polyline(prof).close()
              .revolve(a1 - a0, (0, 0, 0), (0, 1, 0)))

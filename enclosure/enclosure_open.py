@@ -116,6 +116,16 @@ def build():
                         .circle(OUT_R + 10).extrude(30))
         body = body.cut(c)
 
+    # microSD: slot through the side wall in the card's plane so the card slides out,
+    # and the cone behind it opened to the back so a fingernail reaches the card
+    def sd_box(r0, r1, d0, d1):
+        return (cq.Workplane("XY").box(r1 - r0, E.SD_W, d1 - d0, centered=(False, True, False))
+                .translate((r0, 0, d0)).rotate((0, 0, 0), (0, 0, 1), E.SD_ANG)
+                .translate((E.SD_C[0] - math.hypot(*E.SD_C) * math.cos(math.radians(E.SD_ANG)),
+                            E.SD_C[1] - math.hypot(*E.SD_C) * math.sin(math.radians(E.SD_ANG)), 0)))
+    body = body.cut(sd_box(30, OUT_R + 3, E.SD_D[0], E.SD_D[1]))
+    body = body.cut(sd_box(30, WALL_IN_R, E.SD_D[0], BACK + 1))
+
     # BOOT / RST paper-clip holes and battery-switch slot (left edge)
     for y in E.BTN_Y.values():
         body = body.cut(cq.Workplane("YZ").workplane(offset=-OUT_R - 2)

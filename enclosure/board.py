@@ -31,10 +31,15 @@ USB_MOUTH    = [(-26.33, -23.68, -1), (26.35, -23.71, +1)]  # mouth x, y, side
 BTN_D        = 6.41
 BTN_Y        = {"BOOT": 9.6, "RST": 1.0}
 SW_Y, SW_D   = (-11.0, -4.7), 6.71   # battery switch slot
+# microSD socket TF1 (STEP): turned 45 deg, centre (20.5, 18.7), card ejects radially
+# outward at ~42 deg, in the plane d ~5.5..7.4 (the 45 deg ledge cone used to block it)
+SD_ANG, SD_C = 42.0, (20.5, 18.7)
+SD_W         = 13.0          # slot width (card 11)
+SD_D         = (4.9, 8.4)    # slot depth range through the side wall
 
 # ---------------- enclosure outside (the cluster insert fits this) ----------------
-FIT          = 0.20          # radial clearance around the glass
-WALL         = 2.2           # side wall outside the glass
+FIT          = 0.40          # radial clearance around the glass
+WALL         = 2.0           # side wall outside the glass (FIT + WALL = 2.4: outside unchanged)
 LIP          = 0.5           # rim stands this far proud of the glass
 BACK_SKIN    = 3.0           # BACK = CAV_BACK + BACK_SKIN: the back face's depth
 CAV_BACK     = 13.6
@@ -43,10 +48,12 @@ USB_W, USB_H = 13.5, 8.0     # plug overmold opening
 PIN_D        = 2.0           # paper-clip holes for BOOT / RST
 # pockets in the back edge for the cluster insert's snap catches (cluster_insert.py):
 # the catches sit in them flush with the back, and they key the enclosure's rotation
-SNAP_ANG     = [90, -63, -117]   # deg, about the display centre (as seen from the back)
+# top, bottom and both sides. The bottom hook rests 0.3 mm above the dash's flat, so it
+# can't bend out in the car: snap the enclosure in/out with the insert out of the dash
+SNAP_ANG     = [90, 0, 180, -90]   # deg, about the display centre (as seen from the back)
 SNAP_W       = 11.0              # hook arm width (mm along the wall)
-SNAP_CATCH_H = 1.8               # catch height along the depth
-SNAP_CATCH_IN = 2.0              # catch reaches this far in from the bore
+SNAP_CATCH_H = 2.6               # catch height along the depth (room for the leaning face)
+SNAP_CATCH_IN = 1.5              # catch reaches this far in from the bore (2.0 snapped hooks off)
 SNAP_GAP     = 0.5               # pocket clearance around the catch (sides, inside)
 SNAP_DEPTH   = SNAP_CATCH_H + 0.15   # pocket depth from the back face
 
