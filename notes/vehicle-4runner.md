@@ -15,3 +15,5 @@ Supported mode-01 PIDs: 01 03 04 05 06 07 08 09 0C 0D 0E 0F 10 11 12 13 15 19 1C
 
 **Why:** decides which data is realistically available — e.g. standard gear PID 0xA4 is not expected on a 2005; gear/selector/ATF temp would need Toyota-specific mode 21/22 requests or an rpm/speed estimate.
 **How to apply:** answer OBD feature questions for this car, not generically; verify Toyota-specific PIDs on the car (log + probe) rather than trusting lists.
+
+CAN wiring (EWD615U p.114, from the user 2026-12-02): DLC3 pin 6 CANH = pink (P), pin 14 CANL = violet (V). Star topology through junction connectors J47–J52 with the termination in their "ST-Plug"; on the bus: ECM, skid control ECU (ABS/VSC), steering sensor, yaw rate sensor — safety-relevant, keep the tap short and quiet at boot.
