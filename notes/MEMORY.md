@@ -8,3 +8,4 @@
 - [EcoFlow Delta 2 BLE](ecoflow-delta2-ble.md) — advert byte = level; encrypted login works; flaky while the unit is half asleep
 - [GY-230 CAN modules don't drive](gy230-can-modules.md) — blue VP230 boards receive but never transmit; use TJA1051T/3 or genuine SN65HVD230
 - [iOS signing team](ios-signing-team.md) — always sign TrailDash Link with the paid team in ios/Local.xcconfig, never the free personal team
+- [LPG consumption baseline](lpg-consumption-baseline.md) — 25.4 L/100 km over 22 tanks; odometer in miles; fills ≤ ~79 L
