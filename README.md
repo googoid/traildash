@@ -117,8 +117,12 @@ Then run it on the iPhone and allow Location and Bluetooth.
 
 *TrailDash Link → Device Settings* (while TrailDash is connected) changes the `config.txt`
 settings live: warning/danger angles, alarm sound, brightness (the screen follows the slider), rev
-gauge red zone, car speed correction, drive log on/off + interval, remote IMU forward axis, OBD adapter
-name and probe.
+gauge red zone, fuel (LPG / petrol), car speed correction, drive log on/off + interval, remote IMU
+forward axis, OBD adapter name and probe.
+**Odometer**: TrailDash counts a total km that is never reset (from the car's corrected speed, kept in
+the state file). Set it once to the car's odometer (*Distance → Set to the Car's Odometer*). The
+app remembers the last value it read, for logging fill-ups with the ignition off. Drives without
+TrailDash running aren't counted.
 Changes apply at once and are written to `config.txt` a second after the last one (without an SD
 card they last until power-off). It also has **Set level**, **Reset peaks**, **Reset trip** (A + max speed) and **Reset trip B** (+ average fuel).
 Only the OBD probe needs a restart; a new forward axis needs *Set level* again.
@@ -192,7 +196,7 @@ computer and restart. The card also stores:
 |---|---|
 | `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, OBD adapter name, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off |
 | `/incl/rlevel_a.txt`, `rlevel_b.txt` | level reference (of the remote IMU) |
-| `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, drive log counter |
+| `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
 | `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B |
 | `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
 | `/incl/probe.txt` | OBD probe (`obd_probe = 1`, Toyota only): the gear / selector data blocks (21DA, 21E6, 21D9), each reply logged when it changes (also printed to serial), with speed / rpm / throttle / gear / selector |
