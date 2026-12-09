@@ -34,7 +34,7 @@ struct DeviceConfig: Equatable {
     var sensorLive: Bool { bool(Key.sensor) }
     var levelSet: Bool { bool(Key.level) }
     var leveling: Bool { bool(Key.leveling) }
-    /// Total distance the device counted (km); settable, e.g. to the car's odometer.
+    /// Total distance the device counted (km); settable (to add a drive it missed).
     var odometerKm: Double? { number(Key.odometer) }
 
     enum Key {

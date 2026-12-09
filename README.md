@@ -120,7 +120,8 @@ settings live: warning/danger angles, alarm sound, brightness (the screen follow
 gauge red zone, fuel (LPG / petrol), car speed correction, drive log on/off + interval, remote IMU
 forward axis, OBD adapter name and probe.
 **Odometer**: TrailDash counts a total km that is never reset (from the car's corrected speed, kept in
-the state file). Set it once to the car's odometer (*Distance → Set to the Car's Odometer*). The
+the state file); it starts at 0 and the car's own odometer isn't used. *Distance → Correct Odometer*
+sets it, e.g. to add a drive TrailDash missed. The
 app remembers the last value it read, for logging fill-ups with the ignition off. Drives without
 TrailDash running aren't counted.
 Changes apply at once and are written to `config.txt` a second after the last one (without an SD

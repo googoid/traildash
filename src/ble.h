@@ -14,7 +14,7 @@
 //   write  the settings to change, e.g. "backlight=60\n"; clamped like config.txt,
 //          applied at once and saved to config.txt (with an SD card). Read again to
 //          see the values in effect. "odo=<km>" sets the total distance (state file,
-//          not config.txt), e.g. to the car's odometer.
+//          not config.txt), e.g. to add a drive it missed.
 #define CFG_CHAR_UUID    "1219E800-95D4-4A08-9572-1D76DCB4B1FF"
 #define CFG_PROTO_VER    1
 #define CFG_MAX_LEN      384

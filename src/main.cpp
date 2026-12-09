@@ -52,7 +52,7 @@ struct Shared {
   // Trips A and B: distance from the car's (OBD, corrected) speed only. Doubles: added every
   // 4 ms, a float would stop counting properly past ~1000 km.
   volatile double tripKm = 0, tripBKm = 0;
-  volatile double odoKm = 0;   // total, never reset; the app sets it to the car's odometer
+  volatile double odoKm = 0;   // TrailDash's own odometer, never reset; the app can correct it
   volatile bool odoSet = false;   // just set from the app: save at once
   // engine (OBD); < -900 = not available
   volatile uint8_t obdState = 0;

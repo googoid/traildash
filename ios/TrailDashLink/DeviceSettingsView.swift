@@ -321,8 +321,8 @@ private struct SensorSection: View {
 
 // MARK: - Speed correction
 
-/// TrailDash's total distance. Set once to the car's odometer, so the km it fills in at the pump
-/// matches what the car shows; it then counts on from the car's (corrected) speed.
+/// TrailDash's own odometer (the car's isn't used): counts from the car's (corrected) speed and
+/// gives fill-ups their km. Settable, to add a drive it missed.
 private struct OdometerSection: View {
     @EnvironmentObject private var link: LinkManager
     let km: Double
@@ -338,16 +338,16 @@ private struct OdometerSection: View {
             } label: {
                 Label("Odometer", systemImage: "road.lanes")
             }
-            Button("Set to the Car's Odometer…") {
+            Button("Correct Odometer…") {
                 draft = ""
                 asking = true
             }
         } header: {
             Text("Distance")
         } footer: {
-            Text("TrailDash counts the km from the car's speed (with the speed correction). Set it to the car's odometer once; fill-ups take their km from it. Drives without TrailDash aren't counted.")
+            Text("TrailDash's own odometer, counted from the car's speed (with the speed correction). Fill-ups take their km from it. Drives without TrailDash aren't counted: correct it to add one.")
         }
-        .alert("Car's Odometer", isPresented: $asking) {
+        .alert("Correct Odometer", isPresented: $asking) {
             TextField("km", text: $draft)
                 .keyboardType(.numberPad)
             Button("Cancel", role: .cancel) {}
@@ -357,7 +357,7 @@ private struct OdometerSection: View {
                 }
             }
         } message: {
-            Text("The km the car's odometer shows now.")
+            Text("TrailDash's total km from now on. It shows \(Fmt.km(km)).")
         }
     }
 }

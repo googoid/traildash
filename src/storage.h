@@ -20,7 +20,7 @@ struct PersistState {
   float maxKmh = 0;
   double tripKm = 0, tripBKm = 0;   // trips A and B (OBD distance)
   double fuelL = 0, fuelKm = 0;     // fuel used and distance driven while it was measured (OBD), since trip B reset
-  double odoKm = 0;                 // total distance, never reset (set from the app to match the car's odometer)
+  double odoKm = 0;                 // total distance, never reset (TrailDash's own odometer; the app can correct it)
   uint32_t logNo = 0;   // number of the last drive log file
   uint8_t screen = 0;   // shown screen, restored at power-up
 };

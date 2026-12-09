@@ -122,9 +122,9 @@ struct FillUpForm: View {
             return "From TrailDash, read \(ago). Correct it if TrailDash missed a drive."
         }
         if fill == nil && link.lastOdometer == nil {
-            return "TrailDash's odometer hasn't been read yet: type the car's odometer, and set TrailDash to it in Device Settings."
+            return "TrailDash's odometer hasn't been read yet: connect to TrailDash once, or type its km."
         }
-        return "The car's odometer."
+        return "TrailDash's odometer."
     }
 
     private func load() {
