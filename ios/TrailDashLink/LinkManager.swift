@@ -42,6 +42,8 @@ final class LinkManager: NSObject, ObservableObject {
     /// The device's total distance as last read, kept across launches: at the pump the
     /// ignition (and TrailDash) is off, but a fill-up still gets the km.
     @Published private(set) var lastOdometer: (km: Double, at: Date)?
+    /// Called with every fresh odometer reading, on the main queue (service km reminders).
+    var onOdometer: ((Double) -> Void)?
 
     enum ConfigState {
         case unavailable   // not connected
@@ -422,6 +424,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         lastOdometer = (km, now)
         UserDefaults.standard.set(km, forKey: Keys.odoKm)
         UserDefaults.standard.set(now, forKey: Keys.odoAt)
+        onOdometer?(km)
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {

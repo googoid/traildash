@@ -20,6 +20,12 @@ struct TrailDashLinkApp: App {
         }
         #endif
         carLog = CarLog.makeContainer()
+        // Service reminders by km: checked on every odometer reading, also in the background
+        // during a drive (this init runs on background relaunches too).
+        let container = carLog
+        LinkManager.shared.onOdometer = { km in
+            MainActor.assumeIsolated { ServiceReminders.checkKm(km, in: container.mainContext) }
+        }
     }
 
     var body: some Scene {

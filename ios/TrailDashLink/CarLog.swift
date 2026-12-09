@@ -105,6 +105,10 @@ final class ServiceItem {
     var intervalMonths: Int?
     var lastDoneKm: Double?
     var lastDoneDate: Date?
+    /// Names its scheduled notifications (persistent model IDs aren't stable strings).
+    var reminderID: String = ""
+    /// The due km a "due soon" notification was already sent for (once per due km, across devices).
+    var notifiedDueKm: Double?
 
     init(name: String, category: ExpenseCategory = .service, intervalKm: Double? = nil, intervalMonths: Int? = nil,
          lastDoneKm: Double? = nil, lastDoneDate: Date? = nil) {
@@ -114,6 +118,7 @@ final class ServiceItem {
         self.intervalMonths = intervalMonths
         self.lastDoneKm = lastDoneKm
         self.lastDoneDate = lastDoneDate
+        self.reminderID = UUID().uuidString
     }
 
     var category: ExpenseCategory {
@@ -136,6 +141,12 @@ final class ServiceItem {
 
 enum CarLog {
     static let models: [any PersistentModel.Type] = [FillUp.self, Expense.self, ServiceItem.self]
+
+    /// The km "now": TrailDash's odometer as last read, or the latest fill-up's if that's later
+    /// (typed in by hand). Fills are newest first.
+    static func currentKm(odometer: Double?, fills: [FillUp]) -> Double? {
+        [odometer, fills.first?.odometerKm].compactMap { $0 }.max()
+    }
 
     /// The store, synced with iCloud when the app has the entitlement and the user is signed in
     /// (otherwise local; CloudKit catches up once iCloud is available). Falls back to a local

@@ -50,6 +50,64 @@ extension FuelStats {
     }
 }
 
+/// Gas plus every other car cost.
+struct CostStats: Equatable {
+    struct Cost {
+        var date: Date
+        var amd: Int
+        /// ExpenseCategory raw value; "gas" for fill-ups.
+        var series: String
+    }
+
+    /// One bar segment of the monthly chart.
+    struct MonthTotal: Hashable {
+        var month: Date      // first day of the month
+        var series: String
+        var amd: Int
+    }
+
+    static let gas = "gas"
+
+    /// Gas burnt over the logged km plus the other costs from the first fill-up on, per km.
+    private(set) var amdPerKm: Double?
+    /// Everything paid since 1 January.
+    private(set) var thisYearAMD = 0
+    /// All costs other than gas, ever.
+    private(set) var otherAMD = 0
+
+    init(fuel: FuelStats, firstFill: Date?, costs: [Cost], now: Date = .now, calendar: Calendar = .current) {
+        let others = costs.filter { $0.series != CostStats.gas }
+        otherAMD = others.reduce(0) { $0 + $1.amd }
+        thisYearAMD = costs.filter { calendar.isDate($0.date, equalTo: now, toGranularity: .year) }
+            .reduce(0) { $0 + $1.amd }
+        if let d = fuel.distanceKm, let start = firstFill {
+            let othersInSpan = others.filter { $0.date >= start }.reduce(0) { $0 + $1.amd }
+            amdPerKm = Double(fuel.amdBurnt + othersInSpan) / d
+        }
+    }
+
+    /// Totals per month and series for the last `months` months (this one included), oldest first.
+    static func monthly(_ costs: [Cost], months: Int, now: Date = .now, calendar: Calendar = .current) -> [MonthTotal] {
+        guard let thisMonth = calendar.dateInterval(of: .month, for: now)?.start,
+              let start = calendar.date(byAdding: .month, value: -(months - 1), to: thisMonth) else { return [] }
+        var sums: [Date: [String: Int]] = [:]
+        for c in costs where c.date >= start && c.date <= now {
+            guard let m = calendar.dateInterval(of: .month, for: c.date)?.start else { continue }
+            sums[m, default: [:]][c.series, default: 0] += c.amd
+        }
+        return sums.keys.sorted().flatMap { m in
+            sums[m]!.keys.sorted().map { MonthTotal(month: m, series: $0, amd: sums[m]![$0]!) }
+        }
+    }
+}
+
+extension CostStats {
+    static func costs(fills: [FillUp], expenses: [Expense]) -> [Cost] {
+        fills.map { Cost(date: $0.date, amd: $0.totalAMD, series: gas) }
+            + expenses.map { Cost(date: $0.date, amd: $0.amountAMD, series: $0.categoryRaw) }
+    }
+}
+
 /// Numbers typed on the phone: "52,4" and "52.4" both work, spaces and group separators are ignored.
 enum NumberInput {
     static func decimal(_ text: String) -> Double? {

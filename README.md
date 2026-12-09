@@ -142,9 +142,20 @@ A new fill-up records where the phone is (one GPS fix while the form is open) an
 station: the name given to an earlier fill-up within 150 m, else the nearest gas station Apple Maps
 knows within 300 m (the menu next to the name lists the others); type it once where Maps knows
 none, and the next fill-up there gets it.
+
+**Cost** logs anything else (service, LPG system, repair, parts, insurance, wash, other) with an
+optional km. **All Costs** shows the running cost per km (gas burnt plus every other cost since the
+first fill-up, over the km logged), this year's total and a six-month chart by category; *Other Costs*
+lists them. **Service** reminders repeat every so many km and/or months, whichever comes first
+(presets for the usual items, intervals to check against the car's and the LPG installer's). Date
+reminders are local notifications two weeks ahead and on the day; km reminders fire when TrailDash's
+odometer, read during a drive, comes within 500 km of the due km — the app runs in the background
+then, so the phone can stay locked. Due or overdue items badge the tab. Swipe a reminder right (or
+*Mark Done…*) when it is done: that restarts its interval and, with a cost, adds it to the costs.
+
 The log is stored with SwiftData and synced through the user's private iCloud database (container
 `iCloud.<bundle ID>`, registered by automatic signing). Debug launch arguments: `-fuelTab`,
-`-fillUpForm` (with `-demoDevice`: sample data).
+`-fillUpForm`, `-costForm`, `-serviceForm` (with `-demoDevice`: sample data).
 
 ## EcoFlow Delta 2 — power screen
 

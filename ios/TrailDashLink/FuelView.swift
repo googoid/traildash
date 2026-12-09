@@ -1,27 +1,45 @@
 import SwiftUI
 import SwiftData
 
-/// The Fuel & Costs tab: log a fill-up, the long-term LPG figures, and the fill-up history.
+/// The Fuel & Costs tab: log a fill-up or a cost, service reminders, the long-term LPG and
+/// running-cost figures, and the fill-up history.
 struct FuelView: View {
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var link: LinkManager
     @Query(sort: \FillUp.date, order: .reverse) private var fills: [FillUp]
+    @Query(sort: \Expense.date, order: .reverse) private var expenses: [Expense]
+    @Query(sort: \ServiceItem.name) private var services: [ServiceItem]
 
     @State private var adding = false
     @State private var editing: FillUp?
+    @State private var addingCost = false
+    @State private var addingService = false
+    @State private var editingService: ServiceItem?
+    @State private var markingDone: ServiceItem?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Button {
-                        adding = true
-                    } label: {
-                        Label("Fill-up", systemImage: "fuelpump.fill")
-                            .font(.title3.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                    HStack(spacing: 12) {
+                        Button {
+                            adding = true
+                        } label: {
+                            Label("Fill-up", systemImage: "fuelpump.fill")
+                                .font(.title3.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button {
+                            addingCost = true
+                        } label: {
+                            Label("Cost", systemImage: "plus")
+                                .font(.title3.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .padding(.horizontal, 8)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 } footer: {
@@ -30,24 +48,39 @@ struct FuelView: View {
                     }
                 }
 
+                serviceSection
+
                 if fills.isEmpty {
                     ContentUnavailableView("No Fill-ups Yet", systemImage: "fuelpump",
                                            description: Text("Log each LPG fill-up: litres and the total paid. The km come from TrailDash."))
                 } else {
                     summary
-                    history
                 }
+                costsSection
+                if !fills.isEmpty { history }
             }
             .navigationTitle("Fuel & Costs")
             .sheet(isPresented: $adding) { FillUpForm(fill: nil) }
             .sheet(item: $editing) { FillUpForm(fill: $0) }
+            .sheet(isPresented: $addingCost) { ExpenseForm(expense: nil) }
+            .sheet(isPresented: $addingService) { ServiceForm(item: nil, currentKm: currentKm) }
+            .sheet(item: $editingService) { ServiceForm(item: $0, currentKm: currentKm) }
+            .sheet(item: $markingDone) { MarkDoneForm(item: $0, currentKm: currentKm) }
             #if DEBUG
-            .onAppear { if ProcessInfo.processInfo.arguments.contains("-fillUpForm") { adding = true } }
+            .onAppear {
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("-fillUpForm") { adding = true }
+                if args.contains("-costForm") { addingCost = true }
+                if args.contains("-serviceForm") { editingService = services.first { $0.name == "LPG filters" } }
+            }
             #endif
         }
     }
 
     private var stats: FuelStats { FuelStats(fills) }
+
+    /// TrailDash's odometer as last read, or the latest fill-up's km if that's later.
+    private var currentKm: Double? { CarLog.currentKm(odometer: link.lastOdometer?.km, fills: fills) }
 
     /// From the latest fill-up to TrailDash's odometer as last read.
     private var kmSinceLastFill: Double? {
@@ -88,6 +121,72 @@ struct FuelView: View {
         } footer: {
             if let d = s.distanceKm {
                 Text("Over \(Fmt.km(d)) and \(s.fillCount) fill-ups. The pumps don't stop at the same level every time, so only the long-term figure is reliable; the first fill-up is the starting point.")
+            }
+        }
+    }
+
+    // MARK: Service
+
+    private var serviceSection: some View {
+        let km = currentKm
+        let sorted = services.sorted { a, b in
+            let da = a.due(atKm: km), db = b.due(atKm: km)
+            if da.status != db.status { return da.status > db.status }
+            return (da.kmLeft ?? .infinity, Double(da.daysLeft ?? .max)) < (db.kmLeft ?? .infinity, Double(db.daysLeft ?? .max))
+        }
+        return Section {
+            ForEach(sorted) { item in
+                Button { editingService = item } label: { ServiceRow(item: item, due: item.due(atKm: km)) }
+                    .foregroundStyle(.primary)
+                    .swipeActions(edge: .leading) {
+                        Button { markingDone = item } label: { Label("Done", systemImage: "checkmark") }
+                            .tint(.green)
+                    }
+            }
+            Button { addingService = true } label: {
+                Label(services.isEmpty ? "Add Service Reminder" : "Add Reminder", systemImage: "plus")
+            }
+        } header: {
+            Text("Service")
+        } footer: {
+            if services.isEmpty {
+                Text("Oil, LPG filters, plugs…: every so many km or months. A notification comes when one is near.")
+            } else {
+                Text("Swipe right when one is done.")
+            }
+        }
+    }
+
+    // MARK: Costs
+
+    private var costsSection: some View {
+        let all = CostStats.costs(fills: fills, expenses: expenses)
+        let cs = CostStats(fuel: stats, firstFill: fills.last?.date, costs: all)
+        let monthly = CostStats.monthly(all, months: 6)
+        return Section {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                StatCard(title: "All costs per km",
+                         value: cs.amdPerKm.map { Fmt.amd($0, digits: 1) } ?? "–",
+                         caption: cs.amdPerKm == nil ? "needs 2 fill-ups" : "gas + the rest")
+                StatCard(title: "This year", value: Fmt.amd(cs.thisYearAMD), caption: "everything")
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            if !monthly.isEmpty {
+                CostChart(totals: monthly)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+            }
+            NavigationLink {
+                CostsListView()
+            } label: {
+                LabeledContent("Other Costs", value: expenses.isEmpty ? "none yet" : "\(expenses.count) · \(Fmt.amd(cs.otherAMD))")
+            }
+        } header: {
+            Text("All Costs")
+        } footer: {
+            if cs.amdPerKm != nil {
+                Text("Per km: the gas burnt plus every other cost since the first fill-up, over the km logged.")
             }
         }
     }
@@ -168,5 +267,32 @@ private struct FillUpRow: View {
         if let d = kmSincePrevious { parts.append("+" + Fmt.km(d)) }
         if let p = fill.pricePerLitre { parts.append(Fmt.amd(p, digits: 0) + "/L") }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct ServiceRow: View {
+    let item: ServiceItem
+    let due: ServiceDue
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: item.category.systemImage)
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).lineLimit(1)
+                Text(due.status == .unknown ? "Set when it was last done" : due.text)
+                    .font(.caption)
+                    .foregroundStyle(due.status.color)
+            }
+            Spacer()
+            switch due.status {
+            case .overdue: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                .accessibilityLabel("Overdue")
+            case .soon: Image(systemName: "clock.fill").foregroundStyle(.orange).accessibilityLabel("Due soon")
+            case .ok, .unknown: EmptyView()
+            }
+        }
+        .contentShape(Rectangle())
     }
 }
