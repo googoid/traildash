@@ -60,6 +60,14 @@ struct FuelView: View {
                 if !fills.isEmpty { history }
             }
             .navigationTitle("Fuel & Costs")
+            .toolbar {
+                if !fills.isEmpty || !expenses.isEmpty {
+                    ShareLink(item: CarLogExport(csv: CarLogCSV.make(CarLogCSV.rows(fills: fills, expenses: expenses))),
+                              preview: SharePreview("TrailDash car log (CSV)")) {
+                        Label("Export CSV", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
             .sheet(isPresented: $adding) { FillUpForm(fill: nil) }
             .sheet(item: $editing) { FillUpForm(fill: $0) }
             .sheet(isPresented: $addingCost) { ExpenseForm(expense: nil) }

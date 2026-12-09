@@ -152,6 +152,8 @@ reminders are local notifications two weeks ahead and on the day; km reminders f
 odometer, read during a drive, comes within 500 km of the due km — the app runs in the background
 then, so the phone can stay locked. Due or overdue items badge the tab. Swipe a reminder right (or
 *Mark Done…*) when it is done: that restarts its interval and, with a cost, adds it to the costs.
+The share button exports the whole log as one CSV (fill-ups and costs in the same columns: date,
+type, km, litres, AMD, AMD/L, category, station, coordinates, note), for Numbers or Google Sheets.
 
 The log is stored with SwiftData and synced through the user's private iCloud database (container
 `iCloud.<bundle ID>`, registered by automatic signing). Debug launch arguments: `-fuelTab`,
