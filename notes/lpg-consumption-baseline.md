@@ -14,6 +14,8 @@ From the user's own fuel sheet (22 LPG fill-ups, read 2026-12-09, before the app
 - The car's odometer / trip meter reads miles (US-market 4Runner); the sheet converts with ×1.6
   (not 1.609, so its L/100 km read ~0.6 % high). The user won't use the car's odometer for the app
   (2026-12-09): fill-ups take their km from TrailDash's own odometer, which starts at 0.
+- Not imported into the app's car log: the user chose to start the log fresh (2026-12-09). The sheet
+  stays a reference only, so the app's long-term figure starts from its own first fill-up.
 - Price went from ~170–180 AMD/L to ~240–250 AMD/L over those fills; ~53 AMD/km overall.
 
 **Why:** the reference to check TrailDash's MAF fuel estimate (`fuel = lpg`, 530 g/L) against.
