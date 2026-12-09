@@ -46,6 +46,7 @@ struct DeviceConfig: Equatable {
         static let obdName = "obd_name", obdProbe = "obd_probe"
         static let remoteForward = "remote_forward", redline = "redline"
         static let speedCorrection = "speed_correction"
+        static let fuel = "fuel"   // "lpg" | "petrol"
     }
 
     /// Value text the firmware parses (atof): whole numbers without a decimal point.

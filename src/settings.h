@@ -3,6 +3,10 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+
+// Fuel the engine burns, for the MAF fuel use (config.txt: fuel = lpg | petrol)
+enum FuelType : uint8_t { FUEL_PETROL = 0, FUEL_LPG = 1 };
+
 #include "config.h"
 
 struct Settings {
@@ -19,9 +23,15 @@ struct Settings {
   float redlineRpm = ENGINE_REDLINE_RPM;    // rev gauge red zone
   bool obdProbe = OBD_PROBE;           // log Toyota mode-21 data blocks to probe.txt
   float speedCorrPct = SPEED_CORRECTION_PCT;   // car (OBD) speed x (1 + this / 100)
+  uint8_t fuel = FUEL_DEFAULT;         // FuelType
   char ecoflowUser[24] = "";          // EcoFlow account user ID (encrypted Delta 2 firmware), digits
 };
 extern Settings cfg;
+
+// Grams of fuel per gram of air, and grams per litre, for the selected fuel.
+inline float fuelAfr(uint8_t fuel) { return fuel == FUEL_LPG ? FUEL_LPG_AFR : FUEL_AFR; }
+inline float fuelGPerL(uint8_t fuel) { return fuel == FUEL_LPG ? FUEL_LPG_G_PER_L : FUEL_G_PER_L; }
+inline const char* fuelName(uint8_t fuel) { return fuel == FUEL_LPG ? "lpg" : "petrol"; }
 
 namespace settings {
 // Calls fn for every "key = value" line ('#' starts a comment; spaces trimmed).

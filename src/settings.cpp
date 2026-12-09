@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <math.h>
 
 Settings cfg;
@@ -66,6 +67,10 @@ static void applyOne(const char* k, const char* v, void* p) {
   } else if (!strcmp(k, "redline")) s.redlineRpm = clampf(f, 2000, ENGINE_GAUGE_RPM);
   else if (!strcmp(k, "obd_probe")) s.obdProbe = f != 0;
   else if (!strcmp(k, "speed_correction")) s.speedCorrPct = clampf(roundf(f * 10) / 10, -20, 20);
+  else if (!strcmp(k, "fuel")) {
+    if (!strcasecmp(v, "lpg") || !strcasecmp(v, "gas")) s.fuel = FUEL_LPG;
+    else if (!strcasecmp(v, "petrol") || !strcasecmp(v, "gasoline")) s.fuel = FUEL_PETROL;
+  }
   else if (!strcmp(k, "ecoflow_user")) {   // digits only
     size_t j = 0;
     for (size_t i = 0; v[i] && j < sizeof s.ecoflowUser - 1; i++)
@@ -111,10 +116,10 @@ size_t formatCompact(char* out, size_t size) {
   int n = snprintf(out, size,
       "roll_warn=%g\nroll_danger=%g\npitch_warn=%g\npitch_danger=%g\nbuzzer=%d\nbacklight=%u\n"
       "log=%d\nlog_interval=%g\nobd_name=%s\nremote_forward=%s\nredline=%g\nobd_probe=%d\n"
-      "speed_correction=%g\n",
+      "speed_correction=%g\nfuel=%s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
       (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.obdName, cfg.remoteForward,
-      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct);
+      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct, fuelName(cfg.fuel));
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
@@ -158,12 +163,16 @@ size_t format(char* out, size_t size) {
       "# +8 = the car shows 8 %% too little. The speed check screen suggests a value.\n"
       "speed_correction = %g\n"
       "\n"
+      "# Fuel the engine runs on, for the fuel use from the airflow: lpg or petrol\n"
+      "# (the minutes on petrol while an LPG car warms up read a little high)\n"
+      "fuel = %s\n"
+      "\n"
       "# EcoFlow Delta 2 with encrypted Bluetooth: the user ID of the EcoFlow account it is\n"
       "# registered to (digits). Empty = show only its charge level, without connecting.\n"
       "ecoflow_user = %s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
       (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.obdName, cfg.remoteForward,
-      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct, cfg.ecoflowUser);
+      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct, fuelName(cfg.fuel), cfg.ecoflowUser);
   return n < 0 ? 0 : (size_t)n;
 }
 

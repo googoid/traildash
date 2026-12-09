@@ -96,8 +96,10 @@ Then run it on the iPhone and allow Location and Bluetooth.
 - The **engine screen** (OBD only) shows a rev gauge (red zone: `redline` in config.txt), coolant
   (blue = cold, amber from 105 °C, red from 110 °C), adapter voltage, fuel use now (L/100 km, or L/h
   when standing) and the average since trip B was reset, plus intake temperature and engine load.
-  Fuel use is calculated from the mass airflow sensor (air ÷ 14.7): right at cruise, low under full
-  throttle. The adapter reads ~0.3 V below the battery, so 12.8–13.0 V at idle is normal.
+  Fuel use is calculated from the mass airflow sensor (air ÷ air/fuel ratio): right at cruise, low
+  under full throttle. Set the fuel in the app (*Device Settings → Fuel Use*) or `fuel` in
+  config.txt: `lpg` (default: air ÷ 15.5, 530 g/L) or `petrol` (air ÷ 14.7, 745 g/L). An LPG car's
+  minutes on petrol while warming up then read a little high. The adapter reads ~0.3 V below the battery, so 12.8–13.0 V at idle is normal.
 - The **speed check** screen shows the car's (OBD) and the phone's GPS speed side by side, the
   difference now, and the average difference over the distance driven with both above 20 km/h
   (GPS lags about a second, which averages out). That is the speedometer / tyre-size error.

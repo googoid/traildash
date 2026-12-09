@@ -113,6 +113,21 @@ private struct SettingsForm: View {
                 }
             }
 
+            if config.has(Key.fuel) {
+                Section {
+                    Picker(selection: string(Key.fuel)) {
+                        Text("LPG").tag("lpg")
+                        Text("Petrol").tag("petrol")
+                    } label: {
+                        Label("Fuel", systemImage: "fuelpump")
+                    }
+                } header: {
+                    Text("Fuel Use")
+                } footer: {
+                    Text("What the engine runs on. The fuel use on the engine screen is worked out from the airflow, and LPG burns more litres than petrol for the same air.")
+                }
+            }
+
             if config.has(Key.speedCorrection) {
                 SpeedCorrectionSection(percent: config.number(Key.speedCorrection) ?? 0)
             }

@@ -54,9 +54,13 @@
 #define COOLANT_HOT_C        105     // amber from here
 #define COOLANT_DANGER_C     110     // red from here
 // Fuel use from the mass airflow sensor: fuel = air / AFR. Exact at cruise (closed loop);
-// reads low under full throttle, when the engine runs rich.
+// reads low under full throttle, when the engine runs rich. The LPG controller only swaps the
+// petrol injectors for gas ones, so the measured air still tells the fuel burnt.
+#define FUEL_DEFAULT         FUEL_LPG   // config.txt: fuel = lpg | petrol
 #define FUEL_AFR             14.7f   // stoichiometric air/fuel ratio of petrol
 #define FUEL_G_PER_L         745.f   // density of petrol
+#define FUEL_LPG_AFR         15.5f   // LPG (propane 15.7, butane 15.4)
+#define FUEL_LPG_G_PER_L     530.f   // liquid LPG as pumped (propane ~505, butane ~575 g/L at 15 °C)
 #define FUEL_SMOOTH_S        2.0f    // smoothing of the instant consumption
 
 // Remote IMU (remote/: XIAO ESP32-C6 + MPU-6050) — the only tilt sensor

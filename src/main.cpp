@@ -294,7 +294,7 @@ static void sensorTask(void*) {
         sh.volts = val(od.volts, od.voltsMs, 20000);
         static float lph = -1;   // smoothed fuel flow
         if (live && obd::fresh(od.mafMs, 3000)) {
-          float x = od.rpm > 0 ? od.mafGs * 3600.f / (FUEL_AFR * FUEL_G_PER_L) : 0;
+          float x = od.rpm > 0 ? od.mafGs * 3600.f / (fuelAfr(cfg.fuel) * fuelGPerL(cfg.fuel)) : 0;
           lph = lph < 0 ? x : lph + (x - lph) * fminf(1.f, navDt / FUEL_SMOOTH_S);
           sh.fuelL += x * navDt / 3600.f;
           if (obdSpeed) sh.fuelKm += carKmh * navDt / 3600.f;
