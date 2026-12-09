@@ -52,6 +52,8 @@ struct Shared {
   // Trips A and B: distance from the car's (OBD, corrected) speed only. Doubles: added every
   // 4 ms, a float would stop counting properly past ~1000 km.
   volatile double tripKm = 0, tripBKm = 0;
+  volatile double odoKm = 0;   // total, never reset; the app sets it to the car's odometer
+  volatile bool odoSet = false;   // just set from the app: save at once
   // engine (OBD); < -900 = not available
   volatile uint8_t obdState = 0;
   volatile float rpm = -999, coolantC = -999, volts = -999, intakeC = -999, loadPct = -999;
@@ -231,6 +233,9 @@ static void sensorTask(void*) {
         default: break;
       }
       blelink::setStatus(storage::mounted(), sh.sensorOk, sh.levelSet, sh.leveling);
+      double odo;
+      if (blelink::takeOdo(odo)) { sh.odoKm = odo; sh.odoSet = true; showToast("ODOMETER SET"); }
+      blelink::setOdo(sh.odoKm);
 
       // GPS speed / heading / trip
       NavFix f = blelink::latest();
@@ -258,6 +263,7 @@ static void sensorTask(void*) {
         const double km = kmh * navDt / 3600.;
         sh.tripKm += km;
         sh.tripBKm += km;
+        sh.odoKm += km;
         if (kmh > sh.maxKmh) sh.maxKmh = kmh;
       } else if (sh.nav == NAV_LIVE) {
         float kmh = f.speedMs * 3.6f;
@@ -351,7 +357,8 @@ static void sensorTask(void*) {
       }
       else if (c == 'v')
         Serial.printf("[state] screen %u, trip A %.2f km, max %.0f km/h, trip B %.2f km, fuel %.2f L over %.2f km, "
-                      "compared %.2f km\n", sh.screen, sh.tripKm, sh.maxKmh, sh.tripBKm, sh.fuelL, sh.fuelKm, sh.cmpGpsKm);
+                      "compared %.2f km, odometer %.1f km\n", sh.screen, sh.tripKm, sh.maxKmh, sh.tripBKm, sh.fuelL,
+                      sh.fuelKm, sh.cmpGpsKm, (double)sh.odoKm);
       else if (c == 'e') ecoflow::printStatus();
       else if (c == 'u') {   // "u<digits>": EcoFlow account user ID (saved to config.txt like a phone app change)
         char line[48] = "ecoflow_user=";
@@ -541,6 +548,7 @@ static PersistState currentState() {
   p.peakPitchUp = sh.peakPitchUp; p.peakPitchDn = sh.peakPitchDn;
   p.maxKmh = sh.maxKmh; p.tripKm = sh.tripKm; p.tripBKm = sh.tripBKm;
   p.fuelL = sh.fuelL; p.fuelKm = sh.fuelKm;
+  p.odoKm = sh.odoKm;
   p.screen = sh.screen;
   return p;
 }
@@ -561,6 +569,7 @@ static void loadFromSd() {
     sh.maxKmh = saved.maxKmh; sh.tripKm = saved.tripKm; sh.tripBKm = saved.tripBKm;
     if (saved.screen < SCREEN_COUNT) sh.screen = saved.screen;
     sh.fuelL = saved.fuelL; sh.fuelKm = saved.fuelKm;
+    sh.odoKm = saved.odoKm;
     Serial.printf("[sd] state loaded: trip A %.1f km, trip B %.1f km, max %.0f km/h, screen %u\n", saved.tripKm,
                   saved.tripBKm, saved.maxKmh, saved.screen);
   }
@@ -624,11 +633,11 @@ static void storageTask(void*) {
     PersistState cur = currentState();
     bool quick = cur.peakRollL != saved.peakRollL || cur.peakRollR != saved.peakRollR ||
                  cur.peakPitchUp != saved.peakPitchUp || cur.peakPitchDn != saved.peakPitchDn ||
-                 cur.screen != saved.screen;   // saved within 2 s
+                 cur.screen != saved.screen || sh.odoSet;   // saved within 2 s
     bool trip = cur.maxKmh != saved.maxKmh || cur.tripKm != saved.tripKm || cur.tripBKm != saved.tripBKm ||
-                cur.fuelL != saved.fuelL;
+                cur.fuelL != saved.fuelL || cur.odoKm != saved.odoKm;
     if ((quick && now - lastSave >= 2000) || (trip && now - lastSave >= STATE_SAVE_S * 1000)) {
-      if (storage::saveState(cur)) saved = cur;
+      if (storage::saveState(cur)) { saved = cur; sh.odoSet = false; }
       else Serial.println("[sd] state save FAILED");
       lastSave = now;
     }

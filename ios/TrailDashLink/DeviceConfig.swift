@@ -34,10 +34,13 @@ struct DeviceConfig: Equatable {
     var sensorLive: Bool { bool(Key.sensor) }
     var levelSet: Bool { bool(Key.level) }
     var leveling: Bool { bool(Key.leveling) }
+    /// Total distance the device counted (km); settable, e.g. to the car's odometer.
+    var odometerKm: Double? { number(Key.odometer) }
 
     enum Key {
         // status
         static let version = "v", card = "card", sensor = "sensor", level = "level", leveling = "leveling"
+        static let odometer = "odo"
         // settings (config.txt names)
         static let rollWarn = "roll_warn", rollDanger = "roll_danger"
         static let pitchWarn = "pitch_warn", pitchDanger = "pitch_danger"

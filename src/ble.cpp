@@ -63,6 +63,9 @@ class NavCb : public NimBLECharacteristicCallbacks {
 static volatile uint8_t command = CMD_NONE;
 static volatile uint8_t status = 0;   // bit0 card, bit1 sensor, bit2 level set, bit3 leveling
 static char* cfgBuf = nullptr;        // PSRAM (internal RAM is short); only the host task uses it
+static double odoKm = 0;              // reported (guarded by mux: a double isn't written atomically)
+static double odoSet = 0;             // written by the app ...
+static bool odoPending = false;       // ... and not taken yet
 
 static bool cfgBuffer() {
   if (!cfgBuf) cfgBuf = (char*)heap_caps_malloc(CFG_MAX_LEN + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -75,8 +78,11 @@ class CfgCb : public NimBLECharacteristicCallbacks {
     char* buf = cfgBuf;
     const size_t size = CFG_MAX_LEN;
     uint8_t st = status;
-    int n = snprintf(buf, size, "v=%d\ncard=%d\nsensor=%d\nlevel=%d\nleveling=%d\n", CFG_PROTO_VER,
-                     st & 1, (st >> 1) & 1, (st >> 2) & 1, (st >> 3) & 1);
+    portENTER_CRITICAL(&mux);
+    const double odo = odoKm;
+    portEXIT_CRITICAL(&mux);
+    int n = snprintf(buf, size, "v=%d\ncard=%d\nsensor=%d\nlevel=%d\nleveling=%d\nodo=%.1f\n", CFG_PROTO_VER,
+                     st & 1, (st >> 1) & 1, (st >> 2) & 1, (st >> 3) & 1, odo);
     n += settings::formatCompact(buf + n, size - n);
     c->setValue((const uint8_t*)buf, n);   // long reads: called once, the rest is read from this copy
   }
@@ -86,8 +92,20 @@ class CfgCb : public NimBLECharacteristicCallbacks {
     size_t n = v.size() < CFG_MAX_LEN ? v.size() : CFG_MAX_LEN;
     memcpy(cfgBuf, v.data(), n);
     cfgBuf[n] = 0;
+    double odo = -1;
+    settings::parseKv(cfgBuf, [](const char* k, const char* v, void* p) {
+      if (!strcmp(k, "odo")) *(double*)p = atof(v);
+    }, &odo);
+    if (odo >= 0 && odo < 10e6) {
+      portENTER_CRITICAL(&mux);
+      odoSet = odo;
+      odoPending = true;
+      portEXIT_CRITICAL(&mux);
+      Serial.printf("[ble] odometer from the app: %.1f km\n", odo);
+    }
     bool ok = settings::update(cfgBuf);
-    Serial.printf("[ble] settings from the app%s\n", ok ? "" : ": nothing known in it");
+    if (!ok && odo < 0) Serial.println("[ble] settings from the app: nothing known in it");
+    else if (ok) Serial.println("[ble] settings from the app");
   }
 };
 
@@ -97,6 +115,21 @@ class CtrlCb : public NimBLECharacteristicCallbacks {
     if (v.size() == 1 && v[0] >= CMD_SET_LEVEL && v[0] <= CMD_RESET_TRIP_B) command = v[0];
   }
 };
+
+void setOdo(double km) {
+  portENTER_CRITICAL(&mux);
+  odoKm = km;
+  portEXIT_CRITICAL(&mux);
+}
+
+bool takeOdo(double& km) {
+  portENTER_CRITICAL(&mux);
+  const bool p = odoPending;
+  if (p) km = odoSet;
+  odoPending = false;
+  portEXIT_CRITICAL(&mux);
+  return p;
+}
 
 uint8_t takeCommand() { return __atomic_exchange_n(&command, (uint8_t)CMD_NONE, __ATOMIC_ACQ_REL); }
 

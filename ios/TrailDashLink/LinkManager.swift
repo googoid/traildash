@@ -39,6 +39,9 @@ final class LinkManager: NSObject, ObservableObject {
     @Published private(set) var lastLocation: CLLocation?
     @Published private(set) var locationAuth: CLAuthorizationStatus = .notDetermined
     @Published private(set) var packetsSent = 0
+    /// The device's total distance as last read, kept across launches: at the pump the
+    /// ignition (and TrailDash) is off, but a fill-up still gets the km.
+    @Published private(set) var lastOdometer: (km: Double, at: Date)?
 
     enum ConfigState {
         case unavailable   // not connected
@@ -67,6 +70,7 @@ final class LinkManager: NSObject, ObservableObject {
         static let enabled = "enabled"
         static let relaunch = "relaunchAfterSwipe"
         static let peripheral = "peripheralID"
+        static let odoKm = "odometerKm", odoAt = "odometerAt"
         static let restore = "TrailDashLink.central"
     }
 
@@ -92,6 +96,9 @@ final class LinkManager: NSObject, ObservableObject {
     override init() {
         enabled = UserDefaults.standard.object(forKey: Keys.enabled) as? Bool ?? true
         relaunchAfterSwipe = UserDefaults.standard.bool(forKey: Keys.relaunch)
+        if let at = UserDefaults.standard.object(forKey: Keys.odoAt) as? Date {
+            lastOdometer = (UserDefaults.standard.double(forKey: Keys.odoKm), at)
+        }
         super.init()
         location.delegate = self
         location.activityType = .automotiveNavigation
@@ -275,7 +282,7 @@ final class LinkManager: NSObject, ObservableObject {
         config = DeviceConfig(data: Data("""
             v=1\ncard=1\nsensor=1\nlevel=1\nleveling=0\nroll_warn=20\nroll_danger=30\npitch_warn=25
             pitch_danger=35\nbuzzer=1\nbacklight=85\nlog=1\nlog_interval=1\nobd_name=\nremote_forward=+x
-            redline=5000\nobd_probe=1
+            redline=5000\nobd_probe=1\nspeed_correction=0\nfuel=lpg\nodo=248317.4
             """.utf8))
     }
     #endif
@@ -391,12 +398,20 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
             }
             config = merged
             configState = .ready
+            if let km = merged.odometerKm { rememberOdometer(km) }
         } else if configState == .loading {
             configError = error?.localizedDescription ?? "Couldn't read the settings."
         }
         let waiters = readWaiters
         readWaiters = []
         waiters.forEach { $0.resume() }
+    }
+
+    private func rememberOdometer(_ km: Double) {
+        let now = Date()
+        lastOdometer = (km, now)
+        UserDefaults.standard.set(km, forKey: Keys.odoKm)
+        UserDefaults.standard.set(now, forKey: Keys.odoAt)
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {

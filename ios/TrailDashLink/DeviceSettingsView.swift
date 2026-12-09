@@ -128,6 +128,10 @@ private struct SettingsForm: View {
                 }
             }
 
+            if let km = config.odometerKm {
+                OdometerSection(km: km)
+            }
+
             if config.has(Key.speedCorrection) {
                 SpeedCorrectionSection(percent: config.number(Key.speedCorrection) ?? 0)
             }
@@ -316,6 +320,47 @@ private struct SensorSection: View {
 }
 
 // MARK: - Speed correction
+
+/// TrailDash's total distance. Set once to the car's odometer, so the km it fills in at the pump
+/// matches what the car shows; it then counts on from the car's (corrected) speed.
+private struct OdometerSection: View {
+    @EnvironmentObject private var link: LinkManager
+    let km: Double
+
+    @State private var asking = false
+    @State private var draft = ""
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                Text(km.formatted(.number.precision(.fractionLength(0))) + " km")
+                    .monospacedDigit()
+            } label: {
+                Label("Odometer", systemImage: "road.lanes")
+            }
+            Button("Set to the Car's Odometer…") {
+                draft = ""
+                asking = true
+            }
+        } header: {
+            Text("Distance")
+        } footer: {
+            Text("TrailDash counts the km from the car's speed (with the speed correction). Set it to the car's odometer once; fill-ups take their km from it. Drives without TrailDash aren't counted.")
+        }
+        .alert("Car's Odometer", isPresented: $asking) {
+            TextField("km", text: $draft)
+                .keyboardType(.numberPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Set") {
+                if let v = Double(draft.filter(\.isNumber)), v < 10_000_000 {
+                    link.setConfig(DeviceConfig.Key.odometer, DeviceConfig.format(v))
+                }
+            }
+        } message: {
+            Text("The km the car's odometer shows now.")
+        }
+    }
+}
 
 /// Car (OBD) speed correction in %, typed in: the speed check screen on the device shows the value
 /// to enter ("SET SPEED CORRECTION +8.7 %").
