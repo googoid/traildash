@@ -1,0 +1,175 @@
+import Foundation
+import SwiftData
+
+// The car log: LPG fill-ups, other car costs and service reminders. Stored with SwiftData and
+// synced through the user's private iCloud database (CloudKit).
+//
+// CloudKit rules for these models: every property has a default or is optional, no unique
+// attributes, enums are stored as their raw String (a new case in a later version then reads
+// as .other on an old app instead of failing). Schema changes must stay additive: new
+// properties with defaults, never renamed or removed ones.
+//
+// Money is whole drams (AMD). Distances are TrailDash's odometer km (see DeviceConfig.odometerKm).
+
+/// One gas fill-up: what the pump showed and what it cost.
+@Model
+final class FillUp {
+    var date: Date = Date.now
+    /// Odometer at the fill-up, km. Pre-filled from TrailDash, corrected by hand when needed.
+    var odometerKm: Double = 0
+    var litres: Double = 0
+    var totalAMD: Int = 0
+    var note: String = ""
+
+    init(date: Date = .now, odometerKm: Double, litres: Double, totalAMD: Int, note: String = "") {
+        self.date = date
+        self.odometerKm = odometerKm
+        self.litres = litres
+        self.totalAMD = totalAMD
+        self.note = note
+    }
+
+    /// AMD per litre, nil without litres.
+    var pricePerLitre: Double? { litres > 0 ? Double(totalAMD) / litres : nil }
+}
+
+enum ExpenseCategory: String, CaseIterable, Identifiable {
+    case service, lpgSystem, repair, parts, insurance, wash, other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .service: "Service"
+        case .lpgSystem: "LPG System"
+        case .repair: "Repair"
+        case .parts: "Parts"
+        case .insurance: "Insurance"
+        case .wash: "Wash"
+        case .other: "Other"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .service: "wrench.and.screwdriver"
+        case .lpgSystem: "flame"
+        case .repair: "hammer"
+        case .parts: "gearshape.2"
+        case .insurance: "doc.text"
+        case .wash: "drop"
+        case .other: "ellipsis.circle"
+        }
+    }
+}
+
+/// A car cost other than fuel.
+@Model
+final class Expense {
+    var date: Date = Date.now
+    /// Odometer when it happened, if known.
+    var odometerKm: Double?
+    var categoryRaw: String = ExpenseCategory.other.rawValue
+    var amountAMD: Int = 0
+    var note: String = ""
+
+    init(date: Date = .now, odometerKm: Double? = nil, category: ExpenseCategory, amountAMD: Int, note: String = "") {
+        self.date = date
+        self.odometerKm = odometerKm
+        self.categoryRaw = category.rawValue
+        self.amountAMD = amountAMD
+        self.note = note
+    }
+
+    var category: ExpenseCategory {
+        get { ExpenseCategory(rawValue: categoryRaw) ?? .other }
+        set { categoryRaw = newValue.rawValue }
+    }
+}
+
+/// Something done every so many km and/or months (oil, LPG filters, valve clearance...).
+@Model
+final class ServiceItem {
+    var name: String = ""
+    var categoryRaw: String = ExpenseCategory.service.rawValue
+    var intervalKm: Double?
+    var intervalMonths: Int?
+    var lastDoneKm: Double?
+    var lastDoneDate: Date?
+
+    init(name: String, category: ExpenseCategory = .service, intervalKm: Double? = nil, intervalMonths: Int? = nil,
+         lastDoneKm: Double? = nil, lastDoneDate: Date? = nil) {
+        self.name = name
+        self.categoryRaw = category.rawValue
+        self.intervalKm = intervalKm
+        self.intervalMonths = intervalMonths
+        self.lastDoneKm = lastDoneKm
+        self.lastDoneDate = lastDoneDate
+    }
+
+    var category: ExpenseCategory {
+        get { ExpenseCategory(rawValue: categoryRaw) ?? .other }
+        set { categoryRaw = newValue.rawValue }
+    }
+
+    /// Odometer km at which it is due next, if it has a km interval and was done before.
+    var dueKm: Double? {
+        guard let every = intervalKm, let last = lastDoneKm else { return nil }
+        return last + every
+    }
+
+    /// Date it is due next, if it has a month interval and was done before.
+    var dueDate: Date? {
+        guard let months = intervalMonths, let last = lastDoneDate else { return nil }
+        return Calendar.current.date(byAdding: .month, value: months, to: last)
+    }
+}
+
+enum CarLog {
+    static let models: [any PersistentModel.Type] = [FillUp.self, Expense.self, ServiceItem.self]
+
+    /// The store, synced with iCloud when the app has the entitlement and the user is signed in
+    /// (otherwise local; CloudKit catches up once iCloud is available). Falls back to a local
+    /// store if CloudKit setup fails, so a signing/entitlement problem never loses the log.
+    static func makeContainer(inMemory: Bool = false) -> ModelContainer {
+        let schema = Schema(models)
+        if inMemory {
+            return try! ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        }
+        do {
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(cloudKitDatabase: .automatic))
+        } catch {
+            print("[carlog] iCloud store failed (\(error)); using a local store")
+        }
+        do {
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(cloudKitDatabase: .none))
+        } catch {
+            fatalError("[carlog] can't open the store: \(error)")
+        }
+    }
+
+    #if DEBUG
+    /// Pretend log for the -demoDevice launch argument (screenshots, UI work).
+    @MainActor
+    static func insertDemoData(into context: ModelContext) {
+        let cal = Calendar.current
+        func daysAgo(_ d: Int) -> Date { cal.date(byAdding: .day, value: -d, to: .now)! }
+        var km = 246_900.0
+        for i in 0..<8 {
+            let litres = [52.4, 48.9, 55.1, 50.2, 47.8, 53.6, 51.0, 49.3][i]
+            context.insert(FillUp(date: daysAgo(70 - i * 9), odometerKm: km, litres: litres,
+                                  totalAMD: Int((litres * 235).rounded())))
+            km += [260, 248, 281, 255, 239, 270, 262, 0][i]
+        }
+        context.insert(Expense(date: daysAgo(40), odometerKm: 247_350, category: .service, amountAMD: 38_000,
+                               note: "Oil + filter"))
+        context.insert(Expense(date: daysAgo(12), odometerKm: 248_100, category: .lpgSystem, amountAMD: 9_000,
+                               note: "Gas filters"))
+        context.insert(Expense(date: daysAgo(3), category: .wash, amountAMD: 3_000))
+        context.insert(ServiceItem(name: "Engine oil", intervalKm: 7_500, intervalMonths: 12,
+                                   lastDoneKm: 247_350, lastDoneDate: daysAgo(40)))
+        context.insert(ServiceItem(name: "LPG filters", category: .lpgSystem, intervalKm: 10_000,
+                                   lastDoneKm: 238_400, lastDoneDate: daysAgo(200)))
+    }
+    #endif
+}

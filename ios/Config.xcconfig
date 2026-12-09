@@ -7,4 +7,7 @@
 DEVELOPMENT_TEAM =
 PRODUCT_BUNDLE_IDENTIFIER = com.example.TrailDashLink
 
+// iCloud (car log sync). The container is iCloud.<bundle ID>; automatic signing registers it.
+CODE_SIGN_ENTITLEMENTS = TrailDashLink.entitlements
+
 #include? "Local.xcconfig"
