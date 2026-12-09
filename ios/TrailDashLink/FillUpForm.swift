@@ -1,8 +1,10 @@
 import SwiftUI
 import SwiftData
+import MapKit
 
 /// New or edited fill-up. Typed at the pump: litres and the total paid; the km come from
-/// TrailDash's odometer (as last read) and can be corrected.
+/// TrailDash's odometer (as last read) and can be corrected. A new fill-up records where the
+/// phone is and names the station: from earlier fill-ups there, else from Apple Maps.
 struct FillUpForm: View {
     let fill: FillUp?   // nil = new
 
@@ -18,9 +20,15 @@ struct FillUpForm: View {
     @State private var note = ""
     @State private var kmFromDash = false
     @State private var confirmDelete = false
+    @State private var station = ""
+    @State private var stationTyped = false      // the user's name: never overwritten
+    @State private var coordinate: CLLocationCoordinate2D?
+    @State private var accuracy: Double?
+    @State private var locationRemoved = false
+    @StateObject private var locator = StationLocator()
     @FocusState private var focus: Field?
 
-    private enum Field { case litres, amd, km }
+    private enum Field { case litres, amd, km, station }
 
     var body: some View {
         NavigationStack {
@@ -49,6 +57,8 @@ struct FillUpForm: View {
                     }
                 }
 
+                stationSection
+
                 Section {
                     LabeledContent("Odometer") {
                         HStack(spacing: 4) {
@@ -72,7 +82,7 @@ struct FillUpForm: View {
                 }
 
                 Section {
-                    TextField("Note (station, …)", text: $note, axis: .vertical)
+                    TextField("Note", text: $note, axis: .vertical)
                 }
 
                 if fill != nil {
@@ -96,7 +106,95 @@ struct FillUpForm: View {
                 }
             }
             .onAppear(perform: load)
+            .onDisappear { locator.stop() }
             .onChange(of: kmText) { _, _ in if focus == .km { kmFromDash = false } }
+            .onChange(of: station) { _, _ in if focus == .station { stationTyped = true } }
+            .onChange(of: locator.location) { _, loc in
+                guard let loc, !locationRemoved else { return }
+                coordinate = loc.coordinate
+                accuracy = loc.horizontalAccuracy
+                suggestStation()
+            }
+            .onChange(of: locator.mapStations) { _, _ in suggestStation() }
+        }
+    }
+
+    // MARK: Station
+
+    private var stationSection: some View {
+        Section {
+            HStack {
+                TextField("Gas Station", text: $station)
+                    .focused($focus, equals: .station)
+                    .textInputAutocapitalization(.words)
+                if !suggestions.isEmpty {
+                    Menu {
+                        ForEach(suggestions, id: \.self) { name in
+                            Button(name) {
+                                station = name
+                                stationTyped = true
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "list.bullet.circle")
+                    }
+                    .accessibilityLabel("Nearby stations")
+                }
+            }
+            if let c = coordinate {
+                Map(initialPosition: .camera(MapCamera(centerCoordinate: c, distance: 700)),
+                    interactionModes: []) {
+                    Marker(station.isEmpty ? "Fill-up" : station, systemImage: "fuelpump.fill", coordinate: c)
+                }
+                .id("\(c.latitude),\(c.longitude)")   // follows a better fix
+                .frame(height: 150)
+                .listRowInsets(EdgeInsets())
+                Button("Remove Location", role: .destructive) {
+                    coordinate = nil
+                    accuracy = nil
+                    locationRemoved = true
+                    locator.stop()
+                }
+            }
+        } header: {
+            Text("Where")
+        } footer: {
+            Text(stationFooter)
+        }
+    }
+
+    /// The user's own names for stations here first, then Apple Maps', nearest first.
+    private var suggestions: [String] {
+        var names: [String] = []
+        if let c = coordinate {
+            let here = CLLocation(latitude: c.latitude, longitude: c.longitude)
+            names += FillUp.ownStationNames(near: here, in: fills.filter { $0.persistentModelID != fill?.persistentModelID })
+        }
+        names += locator.mapStations.map(\.name)
+        var seen = Set<String>()
+        return names.filter { seen.insert($0).inserted }
+    }
+
+    private func suggestStation() {
+        guard !stationTyped, fill == nil, let first = suggestions.first else { return }
+        station = first
+    }
+
+    private var stationFooter: String {
+        if coordinate != nil {
+            var t = accuracy.map { "Location ± \(Int($0.rounded())) m." } ?? "Location recorded."
+            if fill == nil && date < Date.now.addingTimeInterval(-3600) {
+                t += " That's where you are now; remove it if the fill-up was somewhere else."
+            } else if fill == nil && suggestions.isEmpty && locator.state != .locating {
+                t += " No station known here: type its name, and the next fill-up here gets it."
+            }
+            return t
+        }
+        if fill != nil || locationRemoved { return "No location." }
+        switch locator.state {
+        case .idle, .locating: return "Finding where you are…"
+        case .located: return ""
+        case .unavailable: return "No location. Allow Location for TrailDash Link in Settings to record the station."
         }
     }
 
@@ -134,7 +232,11 @@ struct FillUpForm: View {
             kmText = String(Int(fill.odometerKm.rounded()))
             date = fill.date
             note = fill.note
+            station = fill.station
+            stationTyped = true
+            coordinate = fill.location?.coordinate
         } else {
+            locator.start()
             if let odo = link.lastOdometer {
                 kmText = String(Int(odo.km.rounded()))
                 kmFromDash = true
@@ -151,8 +253,13 @@ struct FillUpForm: View {
             fill.odometerKm = k
             fill.date = date
             fill.note = note
+            fill.station = station.trimmingCharacters(in: .whitespaces)
+            fill.latitude = coordinate?.latitude
+            fill.longitude = coordinate?.longitude
         } else {
-            context.insert(FillUp(date: date, odometerKm: k, litres: l, totalAMD: a, note: note))
+            context.insert(FillUp(date: date, odometerKm: k, litres: l, totalAMD: a, note: note,
+                                  station: station.trimmingCharacters(in: .whitespaces),
+                                  latitude: coordinate?.latitude, longitude: coordinate?.longitude))
         }
         try? context.save()
         dismiss()

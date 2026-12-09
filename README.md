@@ -138,6 +138,10 @@ km are filled in from TrailDash's odometer (re-read every minute while connected
 the pump with the ignition off) and can be corrected. It shows the long-term consumption (all litres
 after the first fill-up ÷ km from the first to the last one; the pumps don't stop at the same level
 every time, so single fill-ups mean little), gas cost per km, this month's spend and the average price.
+A new fill-up records where the phone is (one GPS fix while the form is open) and names the gas
+station: the name given to an earlier fill-up within 150 m, else the nearest gas station Apple Maps
+knows within 300 m (the menu next to the name lists the others); type it once where Maps knows
+none, and the next fill-up there gets it.
 The log is stored with SwiftData and synced through the user's private iCloud database (container
 `iCloud.<bundle ID>`, registered by automatic signing). Debug launch arguments: `-fuelTab`,
 `-fillUpForm` (with `-demoDevice`: sample data).

@@ -142,7 +142,13 @@ private struct FillUpRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(fill.date, format: .dateTime.day().month(.abbreviated).year())
+                if fill.station.isEmpty {
+                    Text(fill.date, format: .dateTime.day().month(.abbreviated).year())
+                } else {
+                    Text(fill.station).lineLimit(1)
+                    Text(fill.date, format: .dateTime.day().month(.abbreviated).year())
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Text(details).font(.caption).foregroundStyle(.secondary)
                 if !fill.note.isEmpty {
                     Text(fill.note).font(.caption).foregroundStyle(.secondary).lineLimit(1)

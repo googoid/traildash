@@ -20,13 +20,22 @@ final class FillUp {
     var litres: Double = 0
     var totalAMD: Int = 0
     var note: String = ""
+    /// Gas station name: the user's own, or from Apple Maps.
+    var station: String = ""
+    /// Where the phone was when the fill-up was logged (nil: unknown or removed).
+    var latitude: Double?
+    var longitude: Double?
 
-    init(date: Date = .now, odometerKm: Double, litres: Double, totalAMD: Int, note: String = "") {
+    init(date: Date = .now, odometerKm: Double, litres: Double, totalAMD: Int, note: String = "",
+         station: String = "", latitude: Double? = nil, longitude: Double? = nil) {
         self.date = date
         self.odometerKm = odometerKm
         self.litres = litres
         self.totalAMD = totalAMD
         self.note = note
+        self.station = station
+        self.latitude = latitude
+        self.longitude = longitude
     }
 
     /// AMD per litre, nil without litres.
@@ -155,10 +164,12 @@ enum CarLog {
         let cal = Calendar.current
         func daysAgo(_ d: Int) -> Date { cal.date(byAdding: .day, value: -d, to: .now)! }
         var km = 246_900.0
+        let stations = [("Station North", 40.2050, 44.5300), ("Station Centre", 40.1776, 44.5126)]
         for i in 0..<8 {
             let litres = [52.4, 48.9, 55.1, 50.2, 47.8, 53.6, 51.0, 49.3][i]
+            let s = stations[i % 2]
             context.insert(FillUp(date: daysAgo(70 - i * 9), odometerKm: km, litres: litres,
-                                  totalAMD: Int((litres * 235).rounded())))
+                                  totalAMD: Int((litres * 235).rounded()), station: s.0, latitude: s.1, longitude: s.2))
             km += [260, 248, 281, 255, 239, 270, 262, 0][i]
         }
         context.insert(Expense(date: daysAgo(40), odometerKm: 247_350, category: .service, amountAMD: 38_000,
