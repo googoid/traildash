@@ -83,6 +83,7 @@ final class LinkManager: NSObject, ObservableObject {
 
     private var pendingConfig: [String: String] = [:]   // changed locally, not written yet
     private var writingConfig: [String: String]?        // the write in flight
+    private var lastPoll = Date.distantPast             // last settings re-read for the odometer
     private var readWaiters: [CheckedContinuation<Void, Never>] = []
     private var commandWaiter: CheckedContinuation<Void, Error>?
 
@@ -279,10 +280,11 @@ final class LinkManager: NSObject, ObservableObject {
     func loadDemoDevice() {
         demo = true
         configState = .ready
+        lastOdometer = (248_890.4, Date().addingTimeInterval(-2 * 3600))   // not saved: demo only
         config = DeviceConfig(data: Data("""
             v=1\ncard=1\nsensor=1\nlevel=1\nleveling=0\nroll_warn=20\nroll_danger=30\npitch_warn=25
             pitch_danger=35\nbuzzer=1\nbacklight=85\nlog=1\nlog_interval=1\nobd_name=\nremote_forward=+x
-            redline=5000\nobd_probe=1\nspeed_correction=0\nfuel=lpg\nodo=248317.4
+            redline=5000\nobd_probe=1\nspeed_correction=0\nfuel=lpg\nodo=248890.4
             """.utf8))
     }
     #endif
@@ -313,6 +315,14 @@ final class LinkManager: NSObject, ObservableObject {
         guard p.canSendWriteWithoutResponse else { return }
         p.writeValue(NavProtocol.packet(for: loc), for: c, type: .withoutResponse)
         packetsSent += 1
+        // Re-read the settings now and then, for the odometer: at the pump TrailDash is off, and
+        // the fill-up should get the km from the end of the drive, not from when it connected.
+        // (GPS fixes keep coming with the phone locked; a timer wouldn't.)
+        if configState == .ready, writingConfig == nil, pendingConfig.isEmpty,
+           config.odometerKm != nil, -lastPoll.timeIntervalSinceNow > 60 {
+            lastPoll = Date()
+            readConfig()
+        }
     }
 }
 

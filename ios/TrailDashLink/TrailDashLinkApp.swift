@@ -24,7 +24,7 @@ struct TrailDashLinkApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
                 .environmentObject(link)
                 .preferredColorScheme(.dark)
         }

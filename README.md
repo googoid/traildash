@@ -130,6 +130,17 @@ Debug builds started with the launch argument `-demoDevice` show the screen with
 
 Protocol (service/characteristic UUIDs, 10-byte packet, settings text, action bytes) is documented in `src/ble.h`.
 
+### Fuel & Costs (car log)
+
+The app's second tab logs LPG fill-ups: tap **Fill-up**, type the litres and the total paid (AMD); the
+km are filled in from TrailDash's odometer (re-read every minute while connected, so it is current at
+the pump with the ignition off) and can be corrected. It shows the long-term consumption (all litres
+after the first fill-up ÷ km from the first to the last one; the pumps don't stop at the same level
+every time, so single fill-ups mean little), gas cost per km, this month's spend and the average price.
+The log is stored with SwiftData and synced through the user's private iCloud database (container
+`iCloud.<bundle ID>`, registered by automatic signing). Debug launch arguments: `-fuelTab`,
+`-fillUpForm` (with `-demoDevice`: sample data).
+
 ## EcoFlow Delta 2 — power screen
 
 The last screen shows a Delta 2's charge level (ring and %), the power going in (green while
