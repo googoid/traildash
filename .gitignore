@@ -10,3 +10,4 @@ preview/preview_bin
 xcuserdata/
 __pycache__/
 ios/Local.xcconfig
+graphify-out/
