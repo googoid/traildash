@@ -56,16 +56,14 @@ static void applyOne(const char* k, const char* v, void* p) {
   else if (!strcmp(k, "backlight")) s.backlight = (uint8_t)clampf(f, 5, 100);
   else if (!strcmp(k, "log")) s.log = f != 0;
   else if (!strcmp(k, "log_interval")) s.logIntervalS = clampf(f, 0.2f, 60);
-  else if (!strcmp(k, "obd_name")) {
-    size_t i = 0;
-    for (; v[i] && i < sizeof s.obdName - 1; i++) s.obdName[i] = (char)tolower((unsigned char)v[i]);
-    s.obdName[i] = 0;
-  } else if (!strcmp(k, "remote_forward")) {
+  else if (!strcmp(k, "obd_name")) {}   // the old Bluetooth OBD adapter: ignored
+  else if (!strcmp(k, "remote_forward")) {
     char sg = v[0] == '-' ? '-' : '+';
     char ax = (char)tolower((unsigned char)(v[0] == '-' || v[0] == '+' ? v[1] : v[0]));
     if (ax == 'x' || ax == 'y' || ax == 'z') { s.remoteForward[0] = sg; s.remoteForward[1] = ax; s.remoteForward[2] = 0; }
   } else if (!strcmp(k, "redline")) s.redlineRpm = clampf(f, 2000, ENGINE_GAUGE_RPM);
   else if (!strcmp(k, "obd_probe")) s.obdProbe = f != 0;
+  else if (!strcmp(k, "can_listen")) s.canListen = f != 0;
   else if (!strcmp(k, "speed_correction")) s.speedCorrPct = clampf(roundf(f * 10) / 10, -20, 20);
   else if (!strcmp(k, "fuel")) {
     if (!strcasecmp(v, "lpg") || !strcasecmp(v, "gas")) s.fuel = FUEL_LPG;
@@ -115,10 +113,10 @@ bool update(const char* text) {
 size_t formatCompact(char* out, size_t size) {
   int n = snprintf(out, size,
       "roll_warn=%g\nroll_danger=%g\npitch_warn=%g\npitch_danger=%g\nbuzzer=%d\nbacklight=%u\n"
-      "log=%d\nlog_interval=%g\nobd_name=%s\nremote_forward=%s\nredline=%g\nobd_probe=%d\n"
+      "log=%d\nlog_interval=%g\nremote_forward=%s\nredline=%g\nobd_probe=%d\n"
       "speed_correction=%g\nfuel=%s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
-      (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.obdName, cfg.remoteForward,
+      (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.remoteForward,
       cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct, fuelName(cfg.fuel));
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
@@ -145,9 +143,6 @@ size_t format(char* out, size_t size) {
       "# Seconds between log rows\n"
       "log_interval = %g\n"
       "\n"
-      "# OBD adapter: part of its Bluetooth name, if it isn't found automatically\n"
-      "obd_name = %s\n"
-      "\n"
       "# Axis of the remote IMU board that points forward in the car: +x -x +y -y +z -z\n"
       "# (set level again after changing it)\n"
       "remote_forward = %s\n"
@@ -158,6 +153,10 @@ size_t format(char* out, size_t size) {
       "# 1 = also read the car's maker-specific data blocks and log them to probe.txt\n"
       "# (slows the normal OBD values a little)\n"
       "obd_probe = %d\n"
+      "\n"
+      "# 1 = CAN listen-only: never transmit, log the car's bus traffic to can.txt (no OBD values;\n"
+      "# for transceivers that can't send, like the GY-230 boards). Needs a restart.\n"
+      "can_listen = %d\n"
       "\n"
       "# Car (OBD) speed correction, %%: the car's speed is multiplied by 1 + this / 100.\n"
       "# +8 = the car shows 8 %% too little. The speed check screen suggests a value.\n"
@@ -171,8 +170,9 @@ size_t format(char* out, size_t size) {
       "# registered to (digits). Empty = show only its charge level, without connecting.\n"
       "ecoflow_user = %s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
-      (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.obdName, cfg.remoteForward,
-      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct, fuelName(cfg.fuel), cfg.ecoflowUser);
+      (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.remoteForward,
+      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.canListen ? 1 : 0, cfg.speedCorrPct, fuelName(cfg.fuel),
+      cfg.ecoflowUser);
   return n < 0 ? 0 : (size_t)n;
 }
 

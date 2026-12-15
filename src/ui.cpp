@@ -572,8 +572,8 @@ static void renderEngine(const UiState& s) {
   char b[24];
 
   // ---- status ----
-  static const char* const note[5] = {"FINDING ADAPTER", "OBD CONNECTING", "OBD STARTING", "IGNITION OFF?", "OBD"};
-  const char* st = note[s.obdState < 5 ? s.obdState : 0];
+  static const char* const note[6] = {"CAN FAILED", "CAN BUS ERROR", "OBD STARTING", "IGNITION OFF?", "OBD", "CAN LISTEN"};
+  const char* st = note[s.obdState < 6 ? s.obdState : 0];
   uint32_t sc = live ? GREEN : AMBER;
   float tw = gfx.textWidth(font_tiny, st);
   gfx.circle(CX - tw / 2 - 9, EN_STATUS_Y - 5, 3.5f, Paint(sc));

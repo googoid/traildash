@@ -4,7 +4,7 @@
 //  /incl/rlevel_a|b.txt      level reference (mount orientation of the remote IMU)
 //  /incl/state_a|b.txt       peaks, max speed, trips A + B, fuel, odometer, log counter
 //  /incl/logs/NNNNN.csv      drive log, one file per power-up
-//  /incl/obd.txt             OBD adapter diagnostics (connection, protocol, supported PIDs)
+//  /incl/obd.txt             OBD diagnostics (CAN bus state, engine ECU, supported PIDs)
 //  /incl/probe.txt           raw Toyota mode-21 replies while probing (config.txt: obd_probe)
 //  /incl/ecoflow.txt         EcoFlow Delta 2 diagnostics (advertisement, services, first frames)
 //

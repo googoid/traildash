@@ -4,7 +4,7 @@
 cluster-style speedometer with gear indicator, engine gauges and fuel use — on a Waveshare ESP32-S3 round LCD board,
 with a wireless tilt sensor and a companion iPhone app.** Built for a 2005 Toyota 4Runner (with an
 insert for its speedometer pod), but the inclinometer and GPS speed work in any vehicle, and the
-OBD screens with most OBD-II cars through an ELM327 adapter.
+OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired to the OBD port.
 
 ![TrailDash screens: speed with gear, roll/pitch inclinometer, engine gauges, speedometer check](docs/hero.png)
 
@@ -15,7 +15,7 @@ OBD screens with most OBD-II cars through an ELM327 adapter.
   and quick when the truck really tilts.
 - **Wireless tilt sensor** — a XIAO ESP32-C6 + MPU-6050 bolted somewhere solid streams raw IMU
   data over BLE, so the display can sit anywhere, at any angle.
-- **Speedometer** — car speed from an ELM327 BLE OBD adapter, or GPS speed from the iPhone app;
+- **Speedometer** — car speed read straight from the OBD port's CAN bus, or GPS speed from the iPhone app;
   rev needle, two trip meters, max speed.
 - **Gear indicator** — R / N / 1–5 and hold positions D4 / D3 / D2 / DL, decoded from Toyota's
   undocumented mode-21 data blocks (documented below).
@@ -36,7 +36,7 @@ OBD screens with most OBD-II cars through an ELM327 adapter.
 |---|---|
 | [Waveshare ESP32-S3-Touch-LCD-2.8C](https://www.waveshare.com/esp32-s3-touch-lcd-2.8c.htm) | the display: round 2.8" 480×480 IPS, touch, PSRAM, microSD slot |
 | Seeed Studio XIAO ESP32-C6 + MPU-6050 or MPU-6500 (GY-521 board) | remote tilt sensor, 4 wires |
-| ELM327 **BLE** OBD-II adapter (e.g. Vgate iOS-Vlink) | optional: car speed, rpm, gear, engine data |
+| SN65HVD230 CAN transceiver board + OBD-II male plug/cable, 1 kΩ and 10 kΩ resistor | optional: car speed, rpm, gear, engine data ([wiring](#obd-wiring-sn65hvd230)) |
 | EcoFlow Delta 2 | optional: power screen |
 | iPhone | optional: GPS speed, live settings (`ios/`, SwiftUI) |
 | microSD card (FAT32) | optional: settings, trips, drive logs |
@@ -49,7 +49,7 @@ OBD screens with most OBD-II cars through an ELM327 adapter.
 2. Wire the MPU-6050 to the XIAO (see [Remote IMU](#remote-imu-remote--the-tilt-sensor)) and flash it:
    `cd remote && pio run -t upload`
 3. Mount the sensor rigidly, park on flat ground and **hold the screen for 2 s** to set level.
-4. Optional: build the iPhone app (`ios/`), pair an OBD adapter, insert a microSD card.
+4. Optional: build the iPhone app (`ios/`), wire the CAN transceiver to the OBD port, insert a microSD card.
 
 To see the UI without any hardware: `tools/preview/build.sh` renders every screen to `preview/*.png`.
 
@@ -79,27 +79,27 @@ Then run it on the iPhone and allow Location and Bluetooth.
 - It sends speed + course about once per second; the device shows `--` after 3 s without data.
 - Max speed and the two trips (A and B) are computed on the device and kept on the SD card (without
   a card they reset at power-up). They count only the car's own (OBD) speed, with the speed
-  correction: distance is speed × time, so nothing is counted without the OBD adapter — GPS speed
+  correction: distance is speed × time, so nothing is counted without OBD — GPS speed
   is still shown then, but not added to the trips. Trip A resets with max speed (hold on the speed
   screen), trip B with the average fuel use (hold on the engine screen), so B can run long-term.
-- With an OBD-II BLE adapter (ELM327, e.g. Vgate iOS-Vlink) in the car, speed comes from the car
-  instead (status shows **OBD**); see `src/obd.cpp`.
+- With the CAN transceiver on the OBD port, speed comes from the car instead (status shows **OBD**);
+  see `src/obd.cpp` and [OBD wiring](#obd-wiring-sn65hvd230).
 - The **speed screen** looks like a car cluster: a rev needle (OBD rpm; it rests on 0 without OBD,
   red zone from `redline`), the current gear next to a lamp (green = speed source live, amber =
-  OBD adapter not delivering yet, grey = no speed), the speed, trip A / max below it, then trip B
-  and the source (a long warning like OBD CONNECTING takes that whole line).
+  OBD not delivering yet, grey = no speed), the speed, trip A / max below it, then trip B
+  and the source (a long warning like CAN BUS ERROR takes that whole line).
   The box shows **N** in P or N (the car doesn't tell them apart), **R** in reverse and the current
   gear (1–5) in D. A gear hold position lights orange as **D4**, **D3**, **D2** or **DL**. It comes from the engine ECU's Toyota data blocks, found by probing a 2005 4Runner:
   `21DA` byte A = gear, `21E6` byte A bit 0x10 = P/N (0x04 = brake pedal), `21D9` bytes C, D = lever
   (R `04 00`, D `00 04`, 4 `00 06`, 3 `00 01`, 2 `02 00`, L `03 00`).
   On other cars it shows `-`.
 - The **engine screen** (OBD only) shows a rev gauge (red zone: `redline` in config.txt), coolant
-  (blue = cold, amber from 105 °C, red from 110 °C), adapter voltage, fuel use now (L/100 km, or L/h
+  (blue = cold, amber from 105 °C, red from 110 °C), voltage (PID 0x42, if the car has it), fuel use now (L/100 km, or L/h
   when standing) and the average since trip B was reset, plus intake temperature and engine load.
   Fuel use is calculated from the mass airflow sensor (air ÷ air/fuel ratio): right at cruise, low
   under full throttle. Set the fuel in the app (*Device Settings → Fuel Use*) or `fuel` in
   config.txt: `lpg` (default: air ÷ 15.5, 530 g/L) or `petrol` (air ÷ 14.7, 745 g/L). An LPG car's
-  minutes on petrol while warming up then read a little high. The adapter reads ~0.3 V below the battery, so 12.8–13.0 V at idle is normal.
+  minutes on petrol while warming up then read a little high.
 - The **speed check** screen shows the car's (OBD) and the phone's GPS speed side by side, the
   difference now, and the average difference over the distance driven with both above 20 km/h
   (GPS lags about a second, which averages out). That is the speedometer / tyre-size error.
@@ -118,7 +118,7 @@ Then run it on the iPhone and allow Location and Bluetooth.
 *TrailDash Link → Device Settings* (while TrailDash is connected) changes the `config.txt`
 settings live: warning/danger angles, alarm sound, brightness (the screen follows the slider), rev
 gauge red zone, fuel (LPG / petrol), car speed correction, drive log on/off + interval, remote IMU
-forward axis, OBD adapter name and probe.
+forward axis and OBD probe.
 **Odometer**: TrailDash counts a total km that is never reset (from the car's corrected speed, kept in
 the state file); it starts at 0 and the car's own odometer isn't used. *Distance → Correct Odometer*
 sets it, e.g. to add a drive TrailDash missed. The
@@ -215,6 +215,55 @@ cd remote && pio run -t upload
 - Raw samples (250 Hz, sent 10 per packet) go through the tilt filter on the display.
   Protocol: `shared/imu_link.h`. Serial `i` on the display prints link statistics.
 
+## OBD wiring (SN65HVD230)
+
+The display talks to the car's engine computer itself, through the ESP32-S3's built-in CAN
+controller and an SN65HVD230 transceiver board (3V3, GND, CTX, CRX, CANH, CANL; a genuine-source
+one such as Waveshare's, or a TJA1051T/3 — the cheap blue GY-230 "VP230" boards only receive, see
+listen-only below). CAN, 500 kbit/s, 11-bit IDs — every CAN OBD-II car (US 2008+, many earlier ones,
+the 2005 4Runner). Older K-line / J1850 cars don't work this way.
+
+```
+ Waveshare 2.8C (4-pin UART header)  SN65HVD230 board             OBD-II plug (car)
+ ───────────────────────────        ────────────────             ─────────────────
+ 3V3  ───────────────────────────── 3V3
+ GND  ───────────────────────────── GND ──────────────────────── pin 5  signal ground
+ GPIO44 (RXD) ──────────┬────────── CTX  (D, driver input)
+                        └─[10 kΩ]── 3V3   (keeps the bus quiet during reset)
+ GPIO43 (TXD) ──[1 kΩ]───────────── CRX  (R, receiver output)
+                                    CANH ─────────────────────── pin 6  CAN-H
+                                    CANL ─────────────────────── pin 14 CAN-L
+```
+
+- **Pins are swapped on purpose.** At every reset the ESP32's boot ROM prints its log on GPIO43
+  (TXD). On the CAN TX line that would be ~30 ms of garbage on the car's bus, enough to push other
+  ECUs towards bus-off and set U-codes. So CAN TX is on GPIO44, held recessive by the 10 kΩ pull-up
+  until the driver starts, and GPIO43 only receives; the 1 kΩ keeps the boot log and the transceiver
+  output from fighting while both drive that pin for a moment. Pins: `PIN_CAN_TX` / `PIN_CAN_RX` in
+  `src/config.h`.
+- The board's 4-pin **UART header** has everything: GND, 3V3, TXD (GPIO43), RXD (GPIO44).
+  **Power the display through the USB-C port, not the "UART" USB-C port**: while that one is
+  plugged in, a switch chip (FSUSB42) connects GPIO43/44 to the on-board USB-serial chip instead
+  of the header, and the CAN transceiver is cut off.
+- **Remove the 120 Ω terminator** on the transceiver board (usually `R2`, marked `121`, across
+  CANH/CANL). The car's bus is already terminated at both ends; a third one loads it down.
+- Ground through OBD **pin 5** (signal ground). The display is powered as before (USB from the car);
+  don't feed OBD pin 16 (+12 V) into the 3V3 / 5V pins.
+- Twist CAN-H and CAN-L together; keep the run to the OBD port short (< 1 m is easy).
+- The `Rs` pin is tied to GND on these boards (full speed): leave it.
+- Status on the engine screen: **IGNITION OFF?** = nothing answers (car off, or CAN-H/L not
+  connected), **CAN BUS ERROR** = bus off (CAN-H and CAN-L swapped, or a bad connection),
+  **CAN FAILED** = the driver didn't start. Details in `/incl/obd.txt` (serial `o`).
+- It only sends diagnostic requests (`7DF` / `7E0`) and the reply flow control; at 10 rounds a second
+  that is a few percent of the bus. Otherwise it only acknowledges frames, like every node on the bus.
+- **Listen-only** (`can_listen = 1` in config.txt, the default for now): the CAN controller never
+  transmits, not even ACKs, so there are no OBD values (the speed comes from the phone's GPS; the
+  status reads **CAN LISTEN**). Instead the car's own bus traffic goes to `/incl/can.txt`: one line
+  `seconds ID len data` per frame whose ID is new or whose data changed (repeats are only counted),
+  and every 10 s `obd.txt` gets the frame rate, number of IDs and receive errors. For the blue GY-230
+  "VP230" boards, which receive but can't drive the bus; use `can_listen = 0` with a transceiver that
+  can (TJA1051T/3, genuine SN65HVD230). Serial `x` still prints a 3 s per-ID summary.
+
 ## Settings and SD card
 
 `src/config.h` holds the defaults (and filter tuning). With a microSD card (FAT32) in the display,
@@ -223,11 +272,12 @@ computer and restart. The card also stores:
 
 | File | Content |
 |---|---|
-| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, OBD adapter name, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off |
+| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off |
 | `/incl/rlevel_a.txt`, `rlevel_b.txt` | level reference (of the remote IMU) |
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
 | `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B |
 | `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
+| `/incl/can.txt` | CAN listen-only log (`can_listen = 1`): every changed frame of the car's bus, `seconds ID len data`; renamed to `can.txt.old` above 64 MB |
 | `/incl/probe.txt` | OBD probe (`obd_probe = 1`, Toyota only): the gear / selector data blocks (21DA, 21E6, 21D9), each reply logged when it changes (also printed to serial), with speed / rpm / throttle / gear / selector |
 
 Records are written alternately to the `_a`/`_b` file with a sequence number and checksum, so a power

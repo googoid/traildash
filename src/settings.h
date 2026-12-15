@@ -18,10 +18,10 @@ struct Settings {
   uint8_t backlight = BACKLIGHT_PERCENT;
   bool log = LOG_ENABLED;              // drive log CSV on the SD card
   float logIntervalS = LOG_INTERVAL_S;
-  char obdName[24] = "";               // extra OBD adapter name to look for ("" = built-in list only)
   char remoteForward[3] = REMOTE_FORWARD;   // its axis that points forward: "+x" .. "-z"
   float redlineRpm = ENGINE_REDLINE_RPM;    // rev gauge red zone
   bool obdProbe = OBD_PROBE;           // log Toyota mode-21 data blocks to probe.txt
+  bool canListen = CAN_LISTEN;         // listen-only CAN, bus traffic to can.txt, no OBD requests
   float speedCorrPct = SPEED_CORRECTION_PCT;   // car (OBD) speed x (1 + this / 100)
   uint8_t fuel = FUEL_DEFAULT;         // FuelType
   char ecoflowUser[24] = "";          // EcoFlow account user ID (encrypted Delta 2 firmware), digits

@@ -1,6 +1,5 @@
 // EcoFlow Delta 2 power station over BLE: charge level and charging power (power screen).
-// The ESP32 is the BLE central, like for the OBD adapter (obd.cpp). The scan is shared:
-// obd.cpp's scan callback hands every advertisement to onAdvert().
+// The ESP32 is the BLE central here (the iPhone link in ble.cpp stays a peripheral).
 //
 // The charge level is in the Delta 2's advertisement, so it shows without connecting.
 // Power and times need a connection. Plain firmware sends them as is; encrypted firmware
@@ -12,7 +11,6 @@
 #include <stdint.h>
 #include <stddef.h>
 
-class NimBLEAdvertisedDevice;
 
 namespace ecoflow {
 
@@ -40,11 +38,9 @@ struct Data {
   int encType = -1;        // advertised encryption type (-1 = not advertised)
 };
 
-// Call after obd::begin() (NimBLE initialised). Starts a background task.
+// Call after blelink::begin() (NimBLE initialised). Starts a background task.
 void begin();
 Data latest();
-// From the shared scan callback (NimBLE host task).
-void onAdvert(const NimBLEAdvertisedDevice* d);
 // Diagnostics text for /incl/ecoflow.txt, like obd::takeLog.
 size_t takeLog(char* out, size_t size);
 // Serial 'e': state and the raw heartbeats.

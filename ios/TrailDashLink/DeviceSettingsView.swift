@@ -144,8 +144,8 @@ private struct SettingsForm: View {
                 SensorSection(forward: string(Key.remoteForward))
             }
 
-            if config.has(Key.obdName) {
-                OBDSection(name: config.string(Key.obdName), probe: config.has(Key.obdProbe) ? bool(Key.obdProbe) : nil)
+            if config.has(Key.obdProbe) {
+                OBDSection(probe: bool(Key.obdProbe))
             }
 
             ActionsSection()
@@ -416,45 +416,16 @@ private struct SpeedCorrectionSection: View {
 // MARK: - OBD
 
 private struct OBDSection: View {
-    @EnvironmentObject private var link: LinkManager
-    let name: String
-    let probe: Binding<Bool>?
-
-    @State private var draft = ""
-    @FocusState private var editing: Bool
+    let probe: Binding<Bool>
 
     var body: some View {
         Section {
-            LabeledContent {
-                TextField("Automatic", text: $draft)
-                    .multilineTextAlignment(.trailing)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .focused($editing)
-                    .onSubmit(commit)
-            } label: {
-                Label("Adapter Name", systemImage: "car.badge.gearshape")
-            }
-            if let probe {
-                Toggle("Log Maker Data", isOn: probe)
-            }
+            Toggle("Log Maker Data", isOn: probe)
         } header: {
-            Text("OBD Adapter")
+            Text("OBD")
         } footer: {
-            Text("Part of the adapter's Bluetooth name, only needed if it isn't found automatically. Logging maker data (probe.txt) takes effect the next time TrailDash starts and slows the engine values a little.")
+            Text("Logs the car's maker-specific data blocks to probe.txt. Takes effect the next time TrailDash starts and slows the engine values a little.")
         }
-        .onAppear { draft = name }
-        .onChange(of: name) { _, new in if !editing { draft = new } }
-        .onChange(of: editing) { _, isEditing in if !isEditing { commit() } }
-    }
-
-    private func commit() {
-        // the device stores at most 23 characters, lower case
-        let clean = String(draft.trimmingCharacters(in: .whitespaces).lowercased()
-            .filter { $0 != "#" && $0 != "=" && !$0.isNewline }.prefix(23))
-        draft = clean
-        if clean != name { link.setConfig(DeviceConfig.Key.obdName, clean) }
     }
 }
 

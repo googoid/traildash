@@ -244,9 +244,11 @@ static void sensorTask(void*) {
       lastNavMs = now;
       obd::Data od = obd::latest();
       bool obdSpeed = od.state == obd::OBD_LIVE && obd::fresh(od.speedMs, NAV_STALE_MS);
-      sh.obdNote = od.state == obd::OBD_CONNECTING ? "OBD CONNECTING"
+      sh.obdNote = od.state == obd::OBD_CAN_FAILED ? "CAN FAILED"
+                 : od.state == obd::OBD_BUS_ERROR  ? "CAN BUS ERROR"
                  : od.state == obd::OBD_INIT       ? "OBD STARTING"
                  : od.state == obd::OBD_NO_ECU     ? "OBD NO ANSWER"
+                 : od.state == obd::OBD_LISTEN     ? "CAN LISTEN"
                  : od.state == obd::OBD_LIVE && !obdSpeed ? "OBD NO SPEED" : nullptr;
       if (obdSpeed) sh.nav = NAV_OBD;
       else if (!blelink::connected()) sh.nav = NAV_NO_PHONE;
@@ -374,6 +376,9 @@ static void sensorTask(void*) {
         settings::update(line);
         Serial.printf("[ef] ecoflow_user %s\n", cfg.ecoflowUser[0] ? "set" : "cleared");
       }
+      else if (c == 'k') obd::requestSelfTest();
+      else if (c == 'x') obd::requestSniff();
+      else if (c == 'n') obd::printStatus();
       else if (c == 's') storage::listFiles();
       else if (c == 'o') storage::printFile("obd.txt", 32 * 1024);
       else if (c == 'b') {   // "b" = end of the probe log, "b<KB>" = that many KB from its end
@@ -674,6 +679,9 @@ static void storageTask(void*) {
       static char* ob = (char*)heap_caps_malloc(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
       size_t n = ob ? obd::takeLog(ob, 4096) : 0;
       if (n) storage::appendText("obd.txt", ob, n);
+      static char* cb = (char*)heap_caps_malloc(16384, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      while (cb && (n = obd::takeCan(cb, 16384)) > 0)
+        if (!storage::appendText("can.txt", cb, n, CAN_LOG_MAX_BYTES)) break;
       n = ob ? obd::takeProbe(ob, 4096) : 0;
       if (n) storage::appendText("probe.txt", ob, n, 32u << 20);
       n = ob ? ecoflow::takeLog(ob, 4096) : 0;
@@ -738,8 +746,8 @@ void setup() {
   // and the BT controller. From here on, ordinary mallocs above 256 B (NimBLE client, FILE
   // buffers, std::string...) go to PSRAM; DMA buffers ask for internal memory explicitly.
   heap_caps_malloc_extmem_enable(256);
-  obd::begin();       // BLE central: OBD adapter (no flash access)
-  ecoflow::begin();   // BLE central: EcoFlow Delta 2, shares the OBD scan
+  obd::begin();       // CAN bus (no flash access)
+  ecoflow::begin();   // BLE central: EcoFlow Delta 2
   // stack in PSRAM: this task never runs while flash is written (it only exists with a card)
   if (storage::mounted())
     xTaskCreatePinnedToCoreWithCaps(storageTask, "sd", 6144, nullptr, 1, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

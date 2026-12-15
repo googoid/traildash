@@ -30,13 +30,16 @@
 #define TRIP_MIN_KMH         2.0f    // below this, speed counts as 0 (GPS jitter when parked)
 #define MAX_SPEED_ACC_KMH    5.0f    // max speed only from fixes with speed accuracy better than this
 
-// OBD-II BLE adapter (ELM327, e.g. Vgate iOS-Vlink): advertised name contains one of these (lower case)
-#define OBD_NAME_KEYS        {"vlink", "obd", "icar", "elm327"}
-#define OBD_CMD_TIMEOUT_MS   1500    // one PID request (K-line can take ~300 ms)
-#define OBD_SEARCH_TIMEOUT_MS 15000  // first request: the adapter tries every protocol
-#define OBD_RESCAN_MS        3000    // pause between scans when no adapter was found
+// OBD-II on the car's CAN bus through an SN65HVD230 transceiver (500 kbit/s, 11-bit IDs)
+#define OBD_REPLY_TIMEOUT_MS 150     // an ECU answers within 50 ms (ISO 15765-4 P2)
+#define OBD_RETRY_MS         3000    // pause between requests while the car doesn't answer
+#define OBD_ROUND_MS         100     // speed / rpm / airflow are read this often
 // Probe: log the Toyota gear / selector data blocks to /incl/probe.txt when they change
 #define OBD_PROBE            1       // config.txt: obd_probe
+// Listen-only: never transmit (not even ACKs), log the car's own bus traffic to /incl/can.txt.
+// For transceivers that only receive (the GY-230 boards); no OBD values then (config.txt: can_listen)
+#define CAN_LISTEN           1
+#define CAN_LOG_MAX_BYTES    (64u << 20)   // can.txt is renamed to can.txt.old above this
 
 // EcoFlow Delta 2 power station over BLE (power screen). It allows one BLE connection:
 // close the EcoFlow app (or turn the phone's Bluetooth off) for TrailDash to connect.
@@ -107,6 +110,10 @@
 #define PIN_SD_CLK      2
 #define PIN_SD_CMD      1
 #define PIN_SD_D0       42
+// CAN transceiver (SN65HVD230) on the UART header. TX on the RX pin on purpose: at reset the boot
+// ROM prints its log on GPIO43, which must not reach the car's bus (see README, OBD wiring).
+#define PIN_CAN_TX      44   // -> transceiver D (CTX)
+#define PIN_CAN_RX      43   // <- transceiver R (CRX), through 1 kOhm
 
 #define LCD_HSYNC 38
 #define LCD_VSYNC 39

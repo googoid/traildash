@@ -46,7 +46,7 @@ struct DeviceConfig: Equatable {
         static let pitchWarn = "pitch_warn", pitchDanger = "pitch_danger"
         static let buzzer = "buzzer", backlight = "backlight"
         static let log = "log", logInterval = "log_interval"
-        static let obdName = "obd_name", obdProbe = "obd_probe"
+        static let obdProbe = "obd_probe"
         static let remoteForward = "remote_forward", redline = "redline"
         static let speedCorrection = "speed_correction"
         static let fuel = "fuel"   // "lpg" | "petrol"

@@ -9,3 +9,4 @@
 - [GY-230 CAN modules don't drive](gy230-can-modules.md) — blue VP230 boards receive but never transmit; use TJA1051T/3 or genuine SN65HVD230
 - [iOS signing team](ios-signing-team.md) — always sign TrailDash Link with the paid team in ios/Local.xcconfig, never the free personal team
 - [LPG consumption baseline](lpg-consumption-baseline.md) — 25.4 L/100 km over 22 tanks; fills ≤ ~79 L; app uses TrailDash's own km, not the car's
+- [UART header = CAN](uart-header-can.md) — CAN transceiver on GPIO43/44; cut off while the UART USB-C port is plugged in, use the native one

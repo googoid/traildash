@@ -31,7 +31,7 @@ struct UiState {
   float maxKmh = 0, tripKm = 0;         // trip A + max speed (car's speed only)
   float tripBKm = 0;                    // trip B (car's speed only, reset on the engine screen)
   // engine screen (OBD); values < -900 = not available
-  uint8_t obdState = 0;                 // obd::State: 0 scanning, 1 connecting, 2 init, 3 no answer, 4 live
+  uint8_t obdState = 0;                 // obd::State: 0 CAN failed, 1 bus error, 2 init, 3 no answer, 4 live, 5 listen-only
   uint8_t gear = 0;                     // current gear (Toyota 21DA), 0 = unknown
   char selector = 0;                    // 'N' (P or N), 'R', 'D', hold '4' '3' '2' 'L'; 0 = unknown
   float rpm = -999, coolantC = -999, volts = -999, intakeC = -999, loadPct = -999;

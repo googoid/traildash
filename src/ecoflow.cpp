@@ -3,7 +3,6 @@
 #include "ecoflow_keydata.h"
 #include "config.h"
 #include "settings.h"
-#include "obd.h"
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <esp_random.h>
@@ -88,7 +87,7 @@ static char lastLogged[17] = "";              // serial of the last advertisemen
 // Can we read this unit once connected? Plain firmware always; encrypted with the account's user ID.
 static bool canConnect(int encType) { return encType == 0 || encType == -1 || (encType == 7 && cfg.ecoflowUser[0]); }
 
-void onAdvert(const NimBLEAdvertisedDevice* d) {
+static void onAdvert(const NimBLEAdvertisedDevice* d) {
   if (!d->haveManufacturerData()) return;
   std::string m = d->getManufacturerData();
   efproto::Advert a = efproto::parseAdvert((const uint8_t*)m.data(), m.size());
@@ -115,6 +114,10 @@ void onAdvert(const NimBLEAdvertisedDevice* d) {
   portEXIT_CRITICAL(&mux);
   if (connectWanted && canConnect(a.encType)) found = true;
 }
+
+class ScanCb : public NimBLEScanCallbacks {
+  void onResult(const NimBLEAdvertisedDevice* d) override { onAdvert(d); }
+};
 
 // ------------------------------------------------------------------ receive path
 // The notify callback only queues bytes; the task parses them (handshake, decryption).
@@ -532,20 +535,22 @@ static void task(void*) {
   esp_timer_handle_t timer;
   if (esp_timer_create(&ta, &timer) == ESP_OK) esp_timer_start_periodic(timer, 2000000);
   NimBLEScan* scan = NimBLEDevice::getScan();
+  scan->setScanCallbacks(new ScanCb(), false);
+  scan->setActiveScan(true);    // the name is often only in the scan response
+  scan->setInterval(100);
+  scan->setWindow(50);          // leave radio time for the phone link
   uint32_t retryAt = 0;   // no connection attempts before this (millis)
   for (;;) {
-    // look around: obd.cpp's scans (while it searches its adapter) feed onAdvert too
     found = false;
     connectWanted = (int32_t)(millis() - retryAt) >= 0;
     at("scanning");
     for (int i = 0; i < 40 && !found; i++) {
-      if (!scan->isScanning() && obd::latest().state != obd::OBD_SCANNING) scan->start(4000, false, false);
+      if (!scan->isScanning()) scan->start(4000, false, false);
       vTaskDelay(pdMS_TO_TICKS(100));
     }
     connectWanted = false;
     Data d = latest();
-    // NimBLE reports a device once per scan, and obd.cpp's scans may have taken the report:
-    // an advertisement from the last few seconds is just as good
+    // NimBLE reports a device once per scan: an advertisement from the last few seconds is just as good
     if ((int32_t)(millis() - retryAt) >= 0 && d.advMs && millis() - d.advMs < 15000 && canConnect(d.encType)) found = true;
     if (d.state != EF_FAILED || (int32_t)(millis() - retryAt) >= 0) {   // a failure stays on screen until the retry
       const bool seen = d.advMs && millis() - d.advMs < 60000;

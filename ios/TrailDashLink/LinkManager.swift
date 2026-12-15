@@ -285,7 +285,7 @@ final class LinkManager: NSObject, ObservableObject {
         lastOdometer = (248_890.4, Date().addingTimeInterval(-2 * 3600))   // not saved: demo only
         config = DeviceConfig(data: Data("""
             v=1\ncard=1\nsensor=1\nlevel=1\nleveling=0\nroll_warn=20\nroll_danger=30\npitch_warn=25
-            pitch_danger=35\nbuzzer=1\nbacklight=85\nlog=1\nlog_interval=1\nobd_name=\nremote_forward=+x
+            pitch_danger=35\nbuzzer=1\nbacklight=85\nlog=1\nlog_interval=1\nremote_forward=+x
             redline=5000\nobd_probe=1\nspeed_correction=0\nfuel=lpg\nodo=248890.4
             """.utf8))
     }
