@@ -24,6 +24,12 @@ one fact per file. The repo is public, so keep them free of personal data.
 - Build: `~/.platformio/penv/bin/pio run`. Upload (`-t upload`) only when the user says the device is connected.
 - Filter tuning lives in `src/config.h` (`TILT_*`); the filter is `src/tilt.cpp`.
 
+## Enclosure CAD
+
+- Run CAD, render and mesh-check scripts with `enclosure/.venv/bin/python` (CadQuery, matplotlib, trimesh,
+  manifold3d, scipy...). Don't use `uv run --with ...` or install tools elsewhere. If `.venv` is missing or
+  needs another package, see "Enclosure CAD tools" in README.md.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

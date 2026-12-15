@@ -336,3 +336,18 @@ The project is under git (branch `main`). Work like this:
   PNGs, enclosure STEP/STL and renders are committed — regenerate and commit them with the change
   that affects them.
 
+### Enclosure CAD tools
+
+The CAD scripts run from a local environment in `enclosure/.venv` (git-ignored, Python 3.11, versions
+pinned in `enclosure/requirements.txt`). Create it once, with [uv](https://docs.astral.sh/uv/):
+
+```
+cd enclosure
+uv venv --no-project --python 3.11 .venv
+uv pip sync --python .venv requirements.txt
+```
+
+Then `.venv/bin/python enclosure_open.py` and `.venv/bin/python cluster_insert.py` rebuild the STEP/STL files.
+To add a package, put it in `requirements.in`, run
+`uv pip compile --python-version 3.11 requirements.in -o requirements.txt` and sync again.
+

@@ -1,0 +1,8 @@
+cadquery
+matplotlib
+trimesh
+fast-simplification
+manifold3d
+scipy
+rtree
+pillow

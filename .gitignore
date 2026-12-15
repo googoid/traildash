@@ -11,3 +11,4 @@ xcuserdata/
 __pycache__/
 ios/Local.xcconfig
 graphify-out/
+enclosure/.venv/
