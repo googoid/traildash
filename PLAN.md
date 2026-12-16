@@ -31,8 +31,8 @@ its tests and the updated checklist. Explain why the change is needed.
   restriction. Verify reconnection with both devices and the Delta 2 active.
 - [ ] Keep intrusive CAN diagnostics in the bench build. Preserve listen-only as
   the default and separate raw logging from active polling.
-- [ ] Create drive logs exclusively. Reproduce recovery from a corrupt latest state
-  and verify every existing CSV remains byte-for-byte intact.
+- [x] Create drive logs exclusively. A host test corrupts the latest state, recovers
+  log 7 and creates log 10 while preserving the contents of logs 8 and 9.
 - [ ] Save explicit resets promptly. Make config replacement recoverable, check
   flush and sync results, retry failed saves and expose storage status. Exercise a
   full card, a removed card, interrupted writes and operation without a card.
@@ -96,6 +96,8 @@ callbacks and persistence across power loss still need bench testing.
 - [ ] On the bench, interrupt calibration with a saved mount and again without one.
   Confirm the display and phone agree, reconnect at an angle, retry on level ground
   and power-cycle. Repeat with and without microSD.
+- [ ] Repeat drive log recovery on FAT32 with existing CSVs and a stale counter.
+  Check that the new header and file number survive a power cycle.
 - [ ] On the device, check touch recovery, alarm mute, frame redraw, and serial
   `m` after a cold boot and with all links streaming. Keep large buffers in PSRAM.
 - [ ] Verify phone background reconnect, offline saves and notifications on a real

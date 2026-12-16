@@ -3,6 +3,8 @@
 #include "config.h"
 #include <Arduino.h>
 #include <SD_MMC.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -11,8 +13,10 @@
 
 namespace storage {
 
-#define MNT "/sdcard"
-#define SDDIR MNT "/incl"
+#ifndef TRAILDASH_SD_MOUNT
+#define TRAILDASH_SD_MOUNT "/sdcard"
+#endif
+#define SDDIR TRAILDASH_SD_MOUNT "/incl"
 
 static bool ok = false;
 bool mounted() { return ok; }
@@ -168,17 +172,31 @@ bool saveState(const PersistState& s) {
 // ------------------------------------------------------------------ drive log
 static FILE* logF = nullptr;
 
-bool logOpen(uint32_t no, const char* header) {
-  if (!ok) return false;
+bool logOpen(uint32_t& no, const char* header) {
+  if (!ok || logF) return false;
   mkdir(SDDIR "/logs", 0777);
   char path[48];
-  snprintf(path, sizeof path, SDDIR "/logs/%05lu.csv", (unsigned long)no);
-  logF = fopen(path, "w");
-  if (!logF) { Serial.printf("[sd] can't create %s\n", path); return false; }
-  Serial.printf("[sd] drive log %s\n", path);
-  fputs(header, logF);
-  logSync();
-  return true;
+  // The recovered state can be older than the files already on the card.
+  for (uint32_t candidate = no; candidate != 0; ++candidate) {
+    snprintf(path, sizeof path, SDDIR "/logs/%05lu.csv", (unsigned long)candidate);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) {
+      if (errno == EEXIST) continue;
+      Serial.printf("[sd] can't create %s (errno %d)\n", path, errno);
+      return false;
+    }
+    FILE* f = fdopen(fd, "w");
+    if (!f) { close(fd); return false; }
+    if (fputs(header, f) < 0 || fflush(f) != 0 || fsync(fd) != 0) {
+      fclose(f);
+      return false;
+    }
+    logF = f;
+    no = candidate;
+    Serial.printf("[sd] drive log %s\n", path);
+    return true;
+  }
+  return false;
 }
 
 bool logWrite(const char* line) { return logF && fputs(line, logF) >= 0; }
@@ -258,7 +276,7 @@ void printFile(const char* name, size_t tail) {
 bool begin() {
   // D3 must be high for SD (not SPI) mode; board::begin() already set EXIO4 high.
   SD_MMC.setPins(PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0);
-  if (!SD_MMC.begin(MNT, true, false, SDMMC_FREQ_DEFAULT, 3)) {
+  if (!SD_MMC.begin(TRAILDASH_SD_MOUNT, true, false, SDMMC_FREQ_DEFAULT, 3)) {
     Serial.println("[sd] no card (or not FAT32)");
     return false;
   }

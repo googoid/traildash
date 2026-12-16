@@ -36,8 +36,8 @@ bool saveLevel(const float m[9]);
 bool loadState(PersistState& s);
 bool saveState(const PersistState& s);
 
-// Drive log
-bool logOpen(uint32_t no, const char* header);
+// Start at the requested number and return the number actually created on success.
+bool logOpen(uint32_t& no, const char* header);
 bool logWrite(const char* line);   // buffered
 void logSync();                    // push buffered rows to the card (call every few seconds)
 void logClose();

@@ -7,6 +7,9 @@ c++ -std=c++17 -O2 -Wall -Isrc tools/test/ecoflow_test.cpp -o .pio/test/ecoflow_
 .pio/test/ecoflow_test
 c++ -std=c++17 -O2 -Wall -Isrc src/settings.cpp tools/test/settings_test.cpp -o .pio/test/settings_test
 .pio/test/settings_test
+c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -DTRAILDASH_SD_MOUNT='"."' \
+  src/settings.cpp src/storage.cpp tools/test/storage_test.cpp -o .pio/test/storage_test
+.pio/test/storage_test
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
   src/settings.cpp src/sensors.cpp src/remote.cpp src/tilt.cpp tools/test/sensors_test.cpp -o .pio/test/sensors_test
 .pio/test/sensors_test

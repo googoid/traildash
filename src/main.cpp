@@ -575,10 +575,6 @@ static void loadFromSd() {
     Serial.printf("[sd] state loaded: trip A %.1f km, trip B %.1f km, max %.0f km/h, screen %u\n", saved.tripKm,
                   saved.tripBKm, saved.maxKmh, saved.screen);
   }
-  if (cfg.log) {
-    saved.logNo++;
-    storage::saveState(saved);
-  }
 }
 
 static void fmtOpt(char* b, size_t n, bool ok, const char* fmt, float v) {
@@ -589,16 +585,17 @@ static void fmtOpt(char* b, size_t n, bool ok, const char* fmt, float v) {
 // tens of ms, so none of this runs in the sensor or render task.
 static void storageTask(void*) {
   // Drive log: opened here, and started / stopped when the phone app switches it.
-  // loadFromSd() reserved a log number if logging was on at power-up.
-  bool logOn = false, logNoFree = cfg.log;
+  bool logOn = false, logRequested = false;
   auto updateLog = [&] {
-    if (cfg.log == logOn) return;
-    logOn = cfg.log;
-    if (!logOn) { storage::logClose(); return; }
-    if (!logNoFree) { saved.logNo++; storage::saveState(saved); }
-    logNoFree = false;
-    storage::logOpen(saved.logNo,
+    if (cfg.log == logRequested) return;
+    logRequested = cfg.log;
+    if (!logRequested) { storage::logClose(); logOn = false; return; }
+    uint32_t next = saved.logNo + 1;
+    logOn = storage::logOpen(next,
                      "t_s,pitch,roll,speed_kmh,speed_src,course,rpm,coolant_c,intake_c,load_pct,throttle_pct,obd_volts,maf_gs,fuel_lph,gear,selector,trip_a_km,trip_b_km\n");
+    if (!logOn) { showToast("LOG OPEN FAILED"); return; }
+    saved.logNo = next;
+    if (!storage::saveState(saved)) showToast("SD WRITE FAILED");
   };
   updateLog();
   {
