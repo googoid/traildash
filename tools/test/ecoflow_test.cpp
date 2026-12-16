@@ -143,6 +143,11 @@ int main() {
     m.insert(m.end(), {0x61, 0x00, 0x01, 0x00, 0x00, 0x3e, 0x3b});
     Advert a = parseAdvert(m.data(), m.size());
     CHECK(a.ok && a.soc == 97 && a.encType == 7 && isDelta2(a.sn));
+    // Serial present, charge missing. The next byte belongs to another field.
+    a = parseAdvert(m.data(), 2 + 17);
+    CHECK(a.ok && a.soc == -1 && a.encType == -1 && isDelta2(a.sn));
+    CHECK(!parseAdvert(m.data(), 2 + 16).ok);
+    CHECK(parseAdvert(m.data(), 2 + 18).soc == 97);
   }
   {   // real heartbeats after login (Delta 2, encrypted firmware): EMS float wins over the PD's whole percent
     const char* emsHex = "01 01 01 4f d8 00 00 40 1f 00 00 00 50 02 61 01 00 33 17 00 00 33 17 00 00 01 a6 d4 c2 42 03 03 "

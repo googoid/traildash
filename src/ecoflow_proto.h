@@ -150,7 +150,7 @@ inline Advert parseAdvert(const uint8_t* m, size_t n) {
   const size_t dn = n - 2;
   for (int i = 0; i < 16; i++) a.sn[i] = (d[1 + i] >= 0x20 && d[1 + i] < 0x7F) ? (char)d[1 + i] : '?';
   if (dn > 22) a.encType = (d[22] >> 3) & 7;
-  if ((d[17] & 0x7F) <= 100) a.soc = d[17] & 0x7F;
+  if (dn > 17 && (d[17] & 0x7F) <= 100) a.soc = d[17] & 0x7F;
   a.ok = true;
   return a;
 }

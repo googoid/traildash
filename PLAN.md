@@ -60,6 +60,8 @@ its tests and the updated checklist. Explain why the change is needed.
 - [ ] Extract trip, fuel and speed comparison calculations into host-testable C++.
   Require both speeds above the threshold. Replay stops, source changes, GPS lag,
   long trips, fuel switches and resets.
+- [x] Treat an EcoFlow advertisement ending at the serial number as having no
+  charge reading. Test the lengths immediately before and after the charge byte.
 - [ ] Track EcoFlow charge measurements by source and age. Test EMS loss with
   continuing PD packets and clear session data on reconnect.
 - [ ] Check sensor initialization, recover from repeated read failures and record
