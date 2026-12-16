@@ -17,9 +17,14 @@ void onDisconnect(uint16_t conn);
 bool isRemoteConn(uint16_t conn);
 
 bool connected();                                 // BLE link is up
-bool live();                                      // samples arrived within REMOTE_STALE_MS
-// Sensor task: take up to `max` queued samples (oldest first); dt = their sample period.
-int take(ImuSample* out, int max, float& dt);
+// Read link state and samples together so a reconnect between ticks is never missed.
+struct Batch {
+  int count;
+  float dt;
+  bool live;
+  bool restarted;  // first batch after a new connection or stale interval
+};
+Batch take(ImuSample* out, int max);
 
 struct Stats { uint32_t packets, samples, lost, overflow; };
 Stats stats();

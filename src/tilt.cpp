@@ -78,7 +78,9 @@ static int dlyI = 0, dlyK = 0;
 static Attitude att = {0, 0, 0, false};
 
 // level calibration accumulator
-static bool calBusy = false;
+static LevelState calibration = LevelState::Idle;
+static uint32_t calStartMs = 0;
+static constexpr uint32_t LEVEL_TIMEOUT_MS = 5000;  // normally 250 samples in 1 s
 static int calN = 0;
 static V3 calSum = {0, 0, 0};
 
@@ -149,7 +151,7 @@ void begin() {
 void reseed() {
   seedN = 0;
   seedSum = {0, 0, 0};
-  if (calBusy) { calSum = {0, 0, 0}; calN = 0; }   // a running level calibration starts over
+  if (calibration == LevelState::Running) calibration = LevelState::Interrupted;
 }
 
 void setSpeed(float mps, uint32_t ms, uint8_t source) {
@@ -222,12 +224,14 @@ void update(const ImuSample& s, float dt) {
   }
 
   // ---- level calibration (averaging raw samples) ----
-  if (calBusy) {
+  if (calibration == LevelState::Running && millis() - calStartMs >= LEVEL_TIMEOUT_MS)
+    calibration = LevelState::TimedOut;
+  if (calibration == LevelState::Running) {
     calSum = add(calSum, aS);
     if (++calN >= 250) {
       buildMount(scale(calSum, 1.f / calN));
       saveMount();
-      calBusy = false;
+      calibration = LevelState::Applied;
     }
   }
 
@@ -277,9 +281,10 @@ Attitude attitude() { return att; }
 void startLevelCalibration() {
   calSum = {0, 0, 0};
   calN = 0;
-  calBusy = true;
+  calStartMs = millis();
+  calibration = LevelState::Running;
 }
-bool levelCalibrationBusy() { return calBusy; }
+LevelState levelState() { return calibration; }
 bool seeding() { return seedN >= 0; }
 bool isLevelCalibrated() { return levelStored; }
 bool hasUnsavedLevel() { return savePending; }

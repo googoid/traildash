@@ -86,7 +86,7 @@ static void changeScreen(int dir) {
 static void nextScreen() { changeScreen(1); }
 
 static void startLevel() {
-  if (tilt::levelCalibrationBusy()) return;
+  if (sh.leveling) return;
   if (!sh.sensorOk) { showToast("NO SENSOR"); return; }
   tilt::startLevelCalibration();
   sh.leveling = true;
@@ -177,29 +177,20 @@ static void sensorTask(void*) {
     if (dt > 0.05f) dt = 0.05f;
 
     // ---- remote IMU: back after a gap -> re-seed (it may have been moved or restarted)
-    bool nowLive = remote::live();
-    if (nowLive != live) {
-      live = nowLive;
-      if (live) tilt::reseed();
+    const remote::Batch samples = remote::take(batch, MAX_BATCH);
+    if (samples.live != live || samples.restarted) {
+      live = samples.live;
+      tilt::reseed();
+      sh.sensorOk = false;
       Serial.printf("[imu] remote sensor %s\n", live ? "live" : "LOST");
     }
-    float sdt;
-    int nS = remote::take(batch, MAX_BATCH, sdt);
-
-    for (int i = 0; i < nS; i++) {
-      bool wasBusy = tilt::levelCalibrationBusy();
-      tilt::update(batch[i], sdt);
-      if (wasBusy && !tilt::levelCalibrationBusy()) {
-        sh.leveling = false;
-        sh.levelSet = true;
-        resetPeaks();
-        showToast("LEVEL SET");
-      }
+    for (int i = 0; i < samples.count; i++) {
+      tilt::update(batch[i], samples.dt);
       if (tilt::seeding()) continue;   // attitude holds until the filter is seeded
       a = tilt::attitude();
 
       // peaks (filtered ~0.3 s so pot-holes don't register)
-      float k = sdt / 0.3f;
+      float k = samples.dt / 0.3f;
       pkPitch += (a.pitch - pkPitch) * k;
       pkRoll += (a.roll - pkRoll) * k;
       if (millis() - bootMs > 4000 && !sh.leveling) {
@@ -207,6 +198,19 @@ static void sensorTask(void*) {
         if (pkRoll > 0 && pkRoll > sh.peakRollR) sh.peakRollR = pkRoll;
         if (pkPitch > 0 && pkPitch > sh.peakPitchUp) sh.peakPitchUp = pkPitch;
         if (pkPitch < 0 && -pkPitch > sh.peakPitchDn) sh.peakPitchDn = -pkPitch;
+      }
+    }
+    const auto level = tilt::levelState();
+    if (sh.leveling && level != tilt::LevelState::Running) {
+      sh.leveling = false;
+      if (level == tilt::LevelState::Applied) {
+        sh.levelSet = true;
+        pkPitch = a.pitch;
+        pkRoll = a.roll;
+        resetPeaks();
+        showToast("LEVEL SET");
+      } else {
+        showToast(level == tilt::LevelState::TimedOut ? "LEVEL TIMEOUT" : "LEVEL CANCELED");
       }
     }
     bool ok = live && !tilt::seeding();

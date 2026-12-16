@@ -8,7 +8,7 @@ its tests and the updated checklist. Explain why the change is needed.
 
 ## 1. Protect calibration and controls
 
-- [ ] Cancel Set Level on disconnect, stale samples or timeout. Discard old samples,
+- [x] Cancel Set Level on disconnect, stale samples or timeout. Discard old samples,
   keep the previous mount and require a new request after reconnection. Replay the
   interrupted calibration with the sensor returning at 30° and verify it still reads 30°.
 - [ ] Report the outcome over BLE. The iPhone must show an error on interruption,

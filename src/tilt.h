@@ -25,7 +25,7 @@ namespace tilt {
 void begin();                          // loads the stored mount calibration — call BEFORE the display starts
 void update(const ImuSample& s, float dt);
 // The filter seeds itself from the first ~0.1 s of samples (attitude holds meanwhile).
-// Call reseed() when the sensor comes back after a gap (it may have been moved).
+// A stream boundary cancels any calibration and preserves the previous mount.
 void reseed();
 bool seeding();
 // Car speed (m/s) and millis() when it was received; call whenever a new reading arrives.
@@ -34,8 +34,9 @@ bool seeding();
 void setSpeed(float mps, uint32_t ms, uint8_t source);
 Attitude attitude();
 
-void startLevelCalibration();          // averages ~1 s of accel, then stores
-bool levelCalibrationBusy();
+enum class LevelState : uint8_t { Idle, Running, Applied, Interrupted, TimedOut };
+void startLevelCalibration();          // averages ~1 s of accel, then queues the save
+LevelState levelState();
 bool isLevelCalibrated();               // a level reference is stored
 bool hasUnsavedLevel();                 // new reference waiting to be written to flash
 void commitSave();                      // write it — only while the display is paused (board::displayPause)

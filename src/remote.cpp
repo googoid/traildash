@@ -14,6 +14,7 @@ static float period = 0.004f;
 static uint32_t lastRxMs = 0;
 static uint16_t nextSeq = 0;
 static bool haveSeq = false;
+static bool restarted = false;
 static Stats st = {0, 0, 0, 0};
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -31,11 +32,17 @@ void onPacket(const uint8_t* p, size_t n, uint16_t c) {
   if (cnt < 1 || cnt > IMU_LINK_MAX_SAMPLES || n < (size_t)(IMU_LINK_HDR + cnt * IMU_LINK_SAMPLE)) return;
   uint16_t seq = p[2] | p[3] << 8;
   uint16_t perUs = p[4] | p[5] << 8;
-  if (conn != c) {
-    conn = c;
-    Serial.printf("[remote] IMU connected (handle %u)\n", c);
-  }
   portENTER_CRITICAL(&mux);
+  const bool newConn = conn != c;
+  const uint32_t now = millis();
+  if (newConn || now - lastRxMs >= REMOTE_STALE_MS) {
+    head = count = 0;
+    restarted = true;
+  }
+  if (newConn) {
+    conn = c;
+    haveSeq = false;
+  }
   if (haveSeq) {
     uint16_t gap = (uint16_t)(seq - nextSeq);
     if (gap && gap < 0x8000) st.lost += gap;
@@ -54,14 +61,16 @@ void onPacket(const uint8_t* p, size_t n, uint16_t c) {
   }
   st.packets++;
   st.samples += cnt;
-  lastRxMs = millis();
+  lastRxMs = now;
   portEXIT_CRITICAL(&mux);
+  if (newConn) Serial.printf("[remote] IMU connected (handle %u)\n", c);
 }
 
 void onDisconnect(uint16_t c) {
   if (c != conn) return;
-  conn = NO_CONN;
   portENTER_CRITICAL(&mux);
+  conn = NO_CONN;
+  head = count = 0;
   haveSeq = false;
   portEXIT_CRITICAL(&mux);
   Serial.println("[remote] IMU disconnected");
@@ -70,27 +79,22 @@ void onDisconnect(uint16_t c) {
 bool isRemoteConn(uint16_t c) { return c != NO_CONN && c == conn; }
 bool connected() { return conn != NO_CONN; }
 
-bool live() {
+Batch take(ImuSample* out, int max) {
   portENTER_CRITICAL(&mux);
-  bool ok = st.samples && millis() - lastRxMs < REMOTE_STALE_MS;
-  portEXIT_CRITICAL(&mux);
-  return ok && connected();
-}
-
-int take(ImuSample* out, int max, float& dt) {
-  int n = 0;
-  portENTER_CRITICAL(&mux);
-  dt = period;
-  while (n < max && count) {
+  const bool live = conn != NO_CONN && millis() - lastRxMs < REMOTE_STALE_MS;
+  Batch batch{0, period, live, live && restarted};
+  restarted = false;
+  if (!live) head = count = 0;
+  while (batch.count < max && count) {
     const Q& d = q[head];
-    ImuSample& s = out[n++];
+    ImuSample& s = out[batch.count++];
     s.ax = d.v[0] / IMU_LINK_ACC_PER_G; s.ay = d.v[1] / IMU_LINK_ACC_PER_G; s.az = d.v[2] / IMU_LINK_ACC_PER_G;
     s.gx = d.v[3] / IMU_LINK_GYR_PER_DPS; s.gy = d.v[4] / IMU_LINK_GYR_PER_DPS; s.gz = d.v[5] / IMU_LINK_GYR_PER_DPS;
     head = (head + 1) % QLEN;
     count--;
   }
   portEXIT_CRITICAL(&mux);
-  return n;
+  return batch;
 }
 
 Stats stats() {
