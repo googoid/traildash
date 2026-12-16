@@ -11,7 +11,7 @@ Follow the "Development — use git" section in README.md:
 - Start by checking `git status` and `git log --oneline`.
 - Commit a working state before risky changes; commit each finished change separately, message says *why*.
 - No ad-hoc backup copies — revert with git (`git restore`, `git revert`).
-- Commit only when the user asks; end commit messages with the attribution trailer from the session.
+- Commit only when the user asks. Never include co-author attribution in commit messages.
 
 ## Project notes
 
