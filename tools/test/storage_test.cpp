@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "settings.h"
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -89,6 +90,37 @@ static void checkSaveTiming() {
   assert(storage::loadState(disk) && disk.peakRollR == 0 && disk.odoKm == 51);
 }
 
+static void checkConfigRecovery() {
+  // Input is still hand-editable. Ignore an interrupted staging write.
+  std::ofstream("incl/config.txt") << "backlight=37\n";
+  std::ofstream("incl/tdcfg.tmp") << "backlight=9";
+  assert(storage::begin() && cfg.backlight == 37);
+  // Power lost between renaming the previous file and installing the new one.
+  fs::rename("incl/config.txt", "incl/tdcfg.old");
+  cfg = Settings{};
+  assert(storage::begin() && cfg.backlight == 37);
+  assert(readText("incl/config.txt") == "backlight=37\n");
+  // Failed staging must leave the original untouched.
+  fs::remove("incl/tdcfg.tmp");
+  fs::create_directory("incl/tdcfg.tmp");
+  cfg.backlight = 71;
+  assert(!storage::saveConfig());
+  assert(readText("incl/config.txt") == "backlight=37\n");
+  fs::remove("incl/tdcfg.tmp");
+  assert(storage::saveConfig());
+  assert(!fs::exists("incl/tdcfg.old"));
+  // Power lost after installation. Prefer the committed file and retire the old one.
+  std::ofstream("incl/tdcfg.old") << "backlight=37\n";
+  cfg = Settings{};
+  assert(storage::begin() && cfg.backlight == 71);
+  assert(!fs::exists("incl/tdcfg.old"));
+  // Deleting the file deliberately still restores defaults.
+  fs::remove("incl/config.txt");
+  cfg = Settings{};
+  assert(storage::begin() && cfg.backlight == Settings{}.backlight);
+  assert(fs::file_size("incl/config.txt") > 0);
+}
+
 int main() {
   const auto cwd = fs::current_path();
   const auto dir = fs::temp_directory_path() / ("traildash-sd-" + std::to_string(getpid()));
@@ -97,6 +129,7 @@ int main() {
   assert(storage::begin());
   checkRecovery();
   checkSaveTiming();
+  checkConfigRecovery();
   fs::current_path(cwd);
   fs::remove_all(dir);
   puts("storage tests passed");

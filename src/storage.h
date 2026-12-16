@@ -1,6 +1,7 @@
 // microSD card (1-bit SDMMC: CLK GPIO2, CMD GPIO1, D0 GPIO42, D3 on EXIO4).
 //
 //  /incl/config.txt          settings, edited by hand (written with defaults if missing)
+//  /incl/tdcfg.tmp|old       reserved for staging and recovering settings changes
 //  /incl/rlevel_a|b.txt      level reference (mount orientation of the remote IMU)
 //  /incl/state_a|b.txt       peaks, max speed, trips A + B, fuel, odometer, log counter
 //  /incl/logs/NNNNN.csv      drive log, one file per power-up

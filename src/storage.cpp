@@ -36,7 +36,8 @@ static bool readFile(const char* path, char* buf, size_t size) {
     while (n && buf[n - 1] != '\n' && buf[n - 1] != '\r') --n;
     Serial.printf("[sd] %s truncated to complete lines\n", path);
   }
-  fclose(f);
+  const bool good = !ferror(f);
+  if (fclose(f) != 0 || !good) return false;
   buf[n] = 0;
   return true;
 }
@@ -293,6 +294,53 @@ void printFile(const char* name, size_t tail) {
 }
 
 // ------------------------------------------------------------------ mount + config
+static constexpr char configPath[] = SDDIR "/config.txt";
+static constexpr char stagedPath[] = SDDIR "/tdcfg.tmp";
+static constexpr char previousPath[] = SDDIR "/tdcfg.old";
+static constexpr size_t configSize = 2048;
+
+// FAT rename cannot replace an existing file. Keep the last committed file
+// accessible until the fully synced replacement has its final name.
+static bool configExists(const char* path, bool& present) {
+  struct stat st;
+  present = stat(path, &st) == 0;
+  return present ? S_ISREG(st.st_mode) : errno == ENOENT;
+}
+
+static bool replaceConfig(char* buf) {
+  size_t n = settings::format(buf, configSize);
+  if (!n || n >= configSize || !writeFile(stagedPath, buf)) return false;
+  bool current, previous;
+  if (!configExists(configPath, current) || !configExists(previousPath, previous)) return false;
+  if (current) {
+    if (previous && unlink(previousPath) != 0) return false;
+    if (rename(configPath, previousPath) != 0) return false;
+  }
+  if (rename(stagedPath, configPath) != 0) {
+    if (current) rename(previousPath, configPath);  // boot also retries recovery
+    return false;
+  }
+  if (current || previous) unlink(previousPath);
+  return true;
+}
+
+static bool loadConfig(char* buf) {
+  bool current;
+  if (!configExists(configPath, current)) return false;
+  // Ignore any staging file. A power cut may have left it half written.
+  const char* path = configPath;
+  if (!current) {
+    bool previous;
+    if (!configExists(previousPath, previous)) return false;
+    if (!previous) return replaceConfig(buf);
+    if (rename(previousPath, configPath) != 0) path = previousPath;
+  }
+  if (!readFile(path, buf, configSize)) return false;
+  settings::apply(buf, [](const char* k) { Serial.printf("[sd] config.txt: invalid or unknown setting \"%s\"\n", k); });
+  if (current) unlink(previousPath);
+  return true;
+}
+
 bool begin() {
   // D3 must be high for SD (not SPI) mode; board::begin() already set EXIO4 high.
   SD_MMC.setPins(PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0);
@@ -304,28 +352,17 @@ bool begin() {
   Serial.printf("[sd] card %llu MB, %llu MB used\n", SD_MMC.cardSize() >> 20, SD_MMC.usedBytes() >> 20);
   mkdir(SDDIR, 0777);
 
-  const size_t bufSize = 2048;
-  char* buf = (char*)heap_caps_malloc(bufSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!buf) return true;
-  const char* path = SDDIR "/config.txt";
-  if (readFile(path, buf, bufSize)) {
-    settings::apply(buf, [](const char* k) { Serial.printf("[sd] config.txt: invalid or unknown setting \"%s\"\n", k); });
-    Serial.println("[sd] config.txt loaded");
-  } else {
-    settings::format(buf, bufSize);
-    Serial.printf("[sd] config.txt %s\n", writeFile(path, buf) ? "written with defaults" : "write FAILED");
-  }
+  char* buf = (char*)heap_caps_malloc(configSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  Serial.printf("[sd] config.txt %s\n", buf && loadConfig(buf) ? "ready" : "load or creation FAILED");
   heap_caps_free(buf);
   return true;
 }
 
 bool saveConfig() {
   if (!ok) return false;
-  const size_t bufSize = 2048;
-  char* buf = (char*)heap_caps_malloc(bufSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  char* buf = (char*)heap_caps_malloc(configSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!buf) return false;
-  settings::format(buf, bufSize);
-  bool good = writeFile(SDDIR "/config.txt", buf);
+  bool good = replaceConfig(buf);
   heap_caps_free(buf);
   return good;
 }

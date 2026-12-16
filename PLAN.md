@@ -36,7 +36,9 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Save trip and peak resets, odometer corrections and log numbers on the next
   SD cycle. Retry failed state writes after two seconds. Test a second reset
   during a save, an unavailable directory and timer wraparound.
-- [ ] Make config replacement recoverable and retry failed config and level saves.
+- [x] Stage and sync settings before replacing config.txt. Test interrupted writes,
+  both sides of the rename, failed staging and deliberate deletion for defaults.
+- [ ] Retry failed config and level saves.
 - [ ] Check log flush and sync results and expose storage status. Exercise a
   full card, a removed card, interrupted writes and operation without a card.
 
@@ -100,7 +102,8 @@ callbacks and persistence across power loss still need bench testing.
   Confirm the display and phone agree, reconnect at an angle, retry on level ground
   and power-cycle. Repeat with and without microSD.
 - [ ] Repeat drive log recovery on FAT32 with existing CSVs and a stale counter.
-  Check that the new header and file number survive a power cycle.
+  Check that the new header and file number survive a power cycle. Interrupt a
+  config change and verify that one complete settings file is recovered.
 - [ ] On the device, check touch recovery, alarm mute, frame redraw, and serial
   `m` after a cold boot and with all links streaming. Keep large buffers in PSRAM.
 - [ ] Verify phone background reconnect, offline saves and notifications on a real
