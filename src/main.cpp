@@ -494,18 +494,19 @@ static void renderTask(void*) {
     {   // EcoFlow Delta 2 (power screen)
       const ecoflow::Data e = ecoflow::latest();
       const uint32_t nowMs = millis();
-      const bool pd = e.pdMs && nowMs - e.pdMs < EF_STALE_MS, ems = e.emsMs && nowMs - e.emsMs < EF_STALE_MS;
+      const auto& live = e.live;
+      const bool pd = live.inW >= 0 && nowMs - live.pdMs < EF_STALE_MS;
+      const bool ems = nowMs - live.emsMs < EF_STALE_MS;
       st.efState = e.state;
       st.efNote = e.note;
-      // not live: the level from the advertisement (no power, times or limit then)
-      st.efSoc = pd || ems ? e.soc : e.advMs && nowMs - e.advMs < 120000 ? e.advSoc : -1;
-      st.efInW = pd ? e.inW : -1;
-      st.efOutW = pd ? e.outW : -1;
-      st.efAcInW = pd ? e.acInW : -1;
-      st.efDcInW = pd ? e.dcInW : -1;
-      st.efLimit = ems ? e.chargeLimit : -1;
-      const bool charging = pd && e.inW > 0 && e.inW >= e.outW;
-      st.efMinutes = !ems ? -1 : charging ? e.minToFull : e.minToEmpty;
+      st.efSoc = e.charge(nowMs);
+      st.efInW = pd ? live.inW : -1;
+      st.efOutW = pd ? live.outW : -1;
+      st.efAcInW = pd ? live.acInW : -1;
+      st.efDcInW = pd ? live.dcInW : -1;
+      st.efLimit = ems ? live.chargeLimit : -1;
+      const bool charging = pd && live.inW > 0 && live.inW >= live.outW;
+      st.efMinutes = !ems ? -1 : charging ? live.minToFull : live.minToEmpty;
     }
     // heading: ease along the shortest way round, so the compass ring turns smoothly
     if (sh.courseDeg < 0) st.courseDeg = -1;

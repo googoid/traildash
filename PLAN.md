@@ -62,8 +62,9 @@ its tests and the updated checklist. Explain why the change is needed.
   long trips, fuel switches and resets.
 - [x] Treat an EcoFlow advertisement ending at the serial number as having no
   charge reading. Test the lengths immediately before and after the charge byte.
-- [ ] Track EcoFlow charge measurements by source and age. Test EMS loss with
-  continuing PD packets and clear session data on reconnect.
+- [x] Track EcoFlow charge measurements by source and age. Test EMS loss with
+  continuing PD packets, invalid fields, rapid reconnect, switching units and
+  clock wraparound. Keep the same unit's advertised charge for up to two minutes.
 - [ ] Check sensor initialization, recover from repeated read failures and record
   timing gaps. Add opt-in binary IMU replay before changing filter tuning.
 - [ ] Validate OBD response lengths and deadlines, reset stale values on rediscovery
@@ -122,5 +123,7 @@ callbacks and persistence across power loss still need bench testing.
   `m` after a cold boot and with all links streaming. Keep large buffers in PSRAM.
 - [ ] Inject a transfer timeout on the display bench and check that the previous
   frame remains visible until a complete new frame arrives.
+- [ ] Disconnect and wake the Delta 2 while the phone and IMU are active.
+  Confirm stale power, charge limits and time estimates clear on disconnect.
 - [ ] Verify phone background reconnect, offline saves and notifications on a real
   phone. Test CAN changes on an isolated bench before vehicle validation.

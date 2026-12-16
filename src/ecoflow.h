@@ -10,7 +10,8 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-
+#include "config.h"
+#include "ecoflow_proto.h"
 
 namespace ecoflow {
 
@@ -25,17 +26,35 @@ enum State : uint8_t {
 struct Data {
   State state = EF_SEARCHING;
   const char* note = nullptr;   // why it isn't live (short, upper case), null = nothing to say
-  float soc = -1;          // %, from the heartbeats, < 0 = unknown
-  int inW = -1, outW = -1; // total input (charging) / output power, W
-  int acInW = -1, dcInW = -1;   // input split: AC charger / XT60 (car charger, solar)
-  int minToFull = -1, minToEmpty = -1;
-  int chargeLimit = -1;    // %
-  uint32_t pdMs = 0;       // millis() of the last PD heartbeat (soc, watts), 0 = never
-  uint32_t emsMs = 0;      // same for the EMS heartbeat (times, limit)
-  int advSoc = -1;         // charge level from the advertisement
-  uint32_t advMs = 0;      // when it was seen
+  efproto::State live;
+  efproto::Charge advertised;
+  uint32_t advMs = 0;      // last sighting, even if it had no charge field
   char sn[17] = {0};       // serial of the unit
   int encType = -1;        // advertised encryption type (-1 = not advertised)
+
+  float charge(uint32_t now) const {
+    if (live.emsSoc.fresh(now, EF_STALE_MS)) return live.emsSoc.percent;
+    if (live.pdSoc.fresh(now, EF_STALE_MS)) return live.pdSoc.percent;
+    return advertised.fresh(now, 120000) ? advertised.percent : -1;
+  }
+
+  bool observe(const efproto::Advert& a, uint32_t now) {
+    if (state != EF_SEARCHING && state != EF_FAILED) return false;
+    if (strcmp(sn, a.sn)) {
+      *this = Data{};
+      memcpy(sn, a.sn, sizeof sn);
+    }
+    encType = a.encType;
+    advMs = now;
+    if (a.soc >= 0) advertised = {(float)a.soc, now};
+    return true;
+  }
+
+  void endSession(const char* failure) {
+    live = {};
+    state = failure ? EF_FAILED : EF_SEARCHING;
+    note = failure;
+  }
 };
 
 // Call after blelink::begin() (NimBLE initialised). Starts a background task.

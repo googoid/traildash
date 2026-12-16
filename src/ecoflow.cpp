@@ -1,5 +1,4 @@
 #include "ecoflow.h"
-#include "ecoflow_proto.h"
 #include "ecoflow_keydata.h"
 #include "config.h"
 #include "settings.h"
@@ -104,15 +103,14 @@ static void onAdvert(const NimBLEAdvertisedDevice* d) {
     }
   }
   if (!delta2) return;
+  const uint32_t now = millis();
+  const auto addr = d->getAddress();
   portENTER_CRITICAL(&mux);
-  memcpy(data.sn, a.sn, sizeof data.sn);
-  data.encType = a.encType;
-  if (a.soc >= 0) { data.advSoc = a.soc; data.advMs = millis(); }
+  if (data.observe(a, now)) {
+    foundAddr = addr;
+    if (connectWanted && canConnect(a.encType)) found = true;
+  }
   portEXIT_CRITICAL(&mux);
-  portENTER_CRITICAL(&mux);
-  foundAddr = d->getAddress();
-  portEXIT_CRITICAL(&mux);
-  if (connectWanted && canConnect(a.encType)) found = true;
 }
 
 class ScanCb : public NimBLEScanCallbacks {
@@ -132,7 +130,6 @@ static uint8_t* lastPd = nullptr;  // raw heartbeats for 'e' (PSRAM)
 static uint8_t* lastEms = nullptr;
 static uint8_t* dump = nullptr;    // printStatus copy (PSRAM)
 static uint16_t lastPdLen = 0, lastEmsLen = 0;   // guarded by mux
-static efproto::State st;          // task only
 static uint32_t lastHeartMs = 0;   // task only
 static uint32_t seenKinds[24];
 static int nSeen = 0;
@@ -178,17 +175,16 @@ static bool handleFrame(const efproto::Frame& f, efproto::Frame* auth) {
     if (auth) *auth = f;
     return true;
   }
-  efproto::Kind k = efproto::apply(f, st);
-  if (k == efproto::NONE) return false;
-  lastHeartMs = millis();
+  const uint32_t now = millis();
   portENTER_CRITICAL(&mux);
-  if (k == efproto::PD) { data.pdMs = millis(); lastPdLen = f.len; memcpy(lastPd, f.payload, f.len); }
-  else { data.emsMs = millis(); lastEmsLen = f.len; memcpy(lastEms, f.payload, f.len); }
-  data.soc = st.soc; data.inW = st.inW; data.outW = st.outW;
-  data.acInW = st.acInW; data.dcInW = st.dcInW;
-  data.minToFull = st.minToFull; data.minToEmpty = st.minToEmpty; data.chargeLimit = st.chargeLimit;
-  data.state = EF_LIVE;
-  data.note = nullptr;
+  const efproto::Kind k = efproto::apply(f, data.live, now);
+  if (k != efproto::NONE) {
+    lastHeartMs = now;
+    if (k == efproto::PD) { lastPdLen = f.len; memcpy(lastPd, f.payload, f.len); }
+    else { lastEmsLen = f.len; memcpy(lastEms, f.payload, f.len); }
+    data.state = EF_LIVE;
+    data.note = nullptr;
+  }
   portEXIT_CRITICAL(&mux);
   return false;
 }
@@ -510,8 +506,10 @@ void printStatus() {
   Serial.printf("[ef] %s%s%s  %s  enc %d  user id %s  adv level %d %% (%lus ago)  soc %.1f %%  in %d W (AC %d, DC %d)"
                 "  out %d W  full in %d min  empty in %d min  limit %d %%  rx %lu bytes, %lu dropped\n",
                 names[d.state], d.note ? ": " : "", d.note ? d.note : "", d.sn, d.encType,
-                cfg.ecoflowUser[0] ? "set" : "not set", d.advSoc, d.advMs ? (unsigned long)((millis() - d.advMs) / 1000) : 0,
-                d.soc, d.inW, d.acInW, d.dcInW, d.outW, d.minToFull, d.minToEmpty, d.chargeLimit,
+                cfg.ecoflowUser[0] ? "set" : "not set", (int)d.advertised.percent,
+                d.advertised.percent >= 0 ? (unsigned long)((millis() - d.advertised.ms) / 1000) : 0,
+                d.charge(millis()), d.live.inW, d.live.acInW, d.live.dcInW, d.live.outW, d.live.minToFull,
+                d.live.minToEmpty, d.live.chargeLimit,
                 (unsigned long)rawBytes, (unsigned long)dropped);
   uint8_t* buf = dump;
   if (!buf) return;
@@ -549,29 +547,33 @@ static void task(void*) {
       vTaskDelay(pdMS_TO_TICKS(100));
     }
     connectWanted = false;
-    Data d = latest();
+    // Freeze the address, serial and encryption type together before connecting.
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&mux);
+    const Data d = data;
+    const NimBLEAddress addr = foundAddr;
     // NimBLE reports a device once per scan: an advertisement from the last few seconds is just as good
-    if ((int32_t)(millis() - retryAt) >= 0 && d.advMs && millis() - d.advMs < 15000 && canConnect(d.encType)) found = true;
-    if (d.state != EF_FAILED || (int32_t)(millis() - retryAt) >= 0) {   // a failure stays on screen until the retry
-      const bool seen = d.advMs && millis() - d.advMs < 60000;
-      setState(EF_SEARCHING, !seen ? nullptr
-                           : d.encType == 7 && !cfg.ecoflowUser[0] ? "ecoflow_user not set"
-                           : !canConnect(d.encType) ? "encryption not supported" : nullptr);
+    const bool ready = (int32_t)(now - retryAt) >= 0;
+    const bool connect = ready && d.sn[0] && now - d.advMs < 15000 && canConnect(d.encType);
+    if (connect) {
+      data.state = EF_CONNECTING;
+      data.note = nullptr;
+    } else if (d.state != EF_FAILED || ready) {
+      const bool seen = d.sn[0] && now - d.advMs < 60000;
+      data.state = EF_SEARCHING;
+      data.note = !seen ? nullptr
+                : d.encType == 7 && !cfg.ecoflowUser[0] ? "ecoflow_user not set"
+                : !canConnect(d.encType) ? "encryption not supported" : nullptr;
     }
-    if (!found) { vTaskDelay(pdMS_TO_TICKS(6000)); continue; }   // advertisement only: look again in ~10 s
+    portEXIT_CRITICAL(&mux);
+    if (!connect) { vTaskDelay(pdMS_TO_TICKS(6000)); continue; }   // advertisement only: look again in ~10 s
 
-    char sn[17];
-    memcpy(sn, d.sn, sizeof sn);
-    setState(EF_CONNECTING);
     memLog("before connect");
     connectStartMs = millis();
     if (!client) {
       client = NimBLEDevice::createClient();
       client->setConnectTimeout(5000);
     }
-    portENTER_CRITICAL(&mux);
-    NimBLEAddress addr = foundAddr;
-    portEXIT_CRITICAL(&mux);
     at("connect");
     if (!client->connect(addr)) {
       connectStartMs = 0;
@@ -583,8 +585,13 @@ static void task(void*) {
     elog("[ef] connected, MTU %u\n", client->getMTU());
     memLog("connected");
     at("session");
-    const char* why = session(d.encType, sn);
+    const char* why = session(d.encType, d.sn);
     connectStartMs = 0;
+    portENTER_CRITICAL(&mux);
+    data.endSession(why);
+    lastPdLen = lastEmsLen = 0;
+    portEXIT_CRITICAL(&mux);
+    lastHeartMs = 0;
     at("disconnect");
     if (client->isConnected()) client->disconnect();
     elog("[ef] disconnected%s%s\n", why ? ": " : "", why ? why : "");
@@ -592,7 +599,6 @@ static void task(void*) {
     const bool login = why && loginRefused;
     loginRefused = false;
     retryAt = millis() + (why ? (login ? 600000 : 15000) : 2000);
-    if (why) setState(EF_FAILED, why);
   }
 }
 

@@ -1,7 +1,7 @@
 // Host test for src/ecoflow_proto.h: real Delta 2 frames (nielsole/ecoflow-bt-reverse-engineering,
 // states2/all-off*.md) and command frames (anton-ptashnik/ecoflow-api-py).
 //   tools/test/run.sh
-#include "ecoflow_proto.h"
+#include "ecoflow.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <vector>
@@ -29,7 +29,7 @@ static int feed(const std::vector<uint8_t>& in, size_t chunk, efproto::State& st
       if (!used) break;
       if (ok) {
         frames++;
-        efproto::Kind kd = efproto::apply(f, st);
+        efproto::Kind kd = efproto::apply(f, st, 100);
         if (kd == efproto::EMS && ems) (*ems)++;
         if (kd == efproto::NONE && other) (*other)++;
       }
@@ -61,7 +61,7 @@ int main() {
     State st; int nE = 0;
     CHECK(feed(hex(e), 20, st, &nE) == 1);   // 20-byte notifications (default MTU)
     CHECK(nE == 1);
-    CHECK(fabsf(st.soc - 70.82f) < 0.01f);
+    CHECK(fabsf(st.emsSoc.percent - 70.82f) < 0.01f);
     CHECK(st.chargeLimit == 82);
     CHECK(st.minToFull == -1 && st.minToEmpty == -1);   // 5939 = no estimate (all off)
     CHECK(st.inW < 0);   // PD not seen
@@ -79,7 +79,7 @@ int main() {
   }
   {   // corrupt CRC: dropped
     auto a = hex(ems[0]); a[30] ^= 1;
-    State st; CHECK(feed(a, 64, st) == 0); CHECK(st.soc < 0);
+    State st; CHECK(feed(a, 64, st) == 0); CHECK(st.emsSoc.percent < 0);
   }
   {   // synthetic PD heartbeat, length 0x85, XORed with seq[0] = 0x5A
     std::vector<uint8_t> p(0x85, 0);
@@ -91,7 +91,7 @@ int main() {
     uint16_t c = crc16(f.data(), f.size());
     f.push_back(c & 0xFF); f.push_back(c >> 8);
     State st; CHECK(feed(f, 20, st) == 1);
-    CHECK(st.soc == 64 && st.outW == 35 && st.inW == 300 && st.acInW == 0 && st.dcInW == 300);
+    CHECK(st.pdSoc.percent == 64 && st.outW == 35 && st.inW == 300 && st.acInW == 0 && st.dcInW == 300);
   }
   {   // advertisement: company B5B5, version, serial, status, product, ..., caps @22
     std::vector<uint8_t> m = {0xB5, 0xB5, 0x02};
@@ -155,11 +155,50 @@ int main() {
     auto e = hex(emsHex);
     std::vector<uint8_t> pd(147, 0);
     pd[0] = 0x50; pd[14] = 0x61;
-    State st;
+    ecoflow::Data unit;
+    auto& st = unit.live;
+    Advert a{true, "R331ZEB4ZE000000", 7, 93};
+    CHECK(unit.observe(a, 0) && unit.charge(0) == 93);
+    a.soc = -1;
+    CHECK(unit.observe(a, 99) && unit.advertised.ms == 0);
+    unit.state = ecoflow::EF_LIVE;
     Frame fe{2, 0x03, 0x21, 0x20, 0x02, e.data(), (uint16_t)e.size()};
     Frame fp{2, 0x02, 0x21, 0x20, 0x02, pd.data(), (uint16_t)pd.size()};
-    CHECK(apply(fe, st) == EMS && apply(fp, st) == PD);
-    CHECK(fabsf(st.soc - 97.42f) < 0.01f && st.chargeLimit == 80 && st.inW == 0 && st.outW == 0);
+    CHECK(apply(fe, st, 100) == EMS && apply(fp, st, 200) == PD);
+    CHECK(fabsf(unit.charge(200) - 97.42f) < 0.01f && st.chargeLimit == 80 && st.inW == 0 && st.outW == 0);
+    pd[14] = 96;
+    // A quick reconnect must discard even an unexpired EMS reading.
+    auto reconnected = unit;
+    reconnected.endSession(nullptr);
+    CHECK(reconnected.charge(300) == 93 && reconnected.live.inW == -1);
+    reconnected.state = ecoflow::EF_LIVE;
+    CHECK(apply(fp, reconnected.live, 400) == PD);
+    CHECK(reconnected.charge(400) == 96 && reconnected.live.chargeLimit == -1);
+    CHECK(apply(fp, st, 5000) == PD);
+    CHECK(fabsf(unit.charge(5099) - 97.42f) < 0.01f);
+    CHECK(unit.charge(5100) == 96);  // PD kept arriving after EMS stopped
+    fe.len = 25;
+    CHECK(apply(fe, st, 5200) == EMS && st.emsMs == 5200 && unit.charge(5200) == 96);
+    fe.len = 30;
+    memset(e.data() + 26, 0xff, 4);  // NaN
+    CHECK(apply(fe, st, 5500) == EMS && st.emsSoc.ms == 100);
+    pd[14] = 255;
+    fp.len = 19;
+    CHECK(apply(fp, st, 9900) == PD && st.pdSoc.ms == 5000 && st.acInW == -1);
+    CHECK(unit.charge(9999) == 96 && unit.charge(10000) == 93);
+    CHECK(unit.charge(120000) == -1);
+
+    Advert other{true, "R331ZEB4ZE000001", 7, -1};
+    CHECK(!unit.observe(other, 120100) && !strcmp(unit.sn, a.sn));
+    unit.endSession("no data from the unit");
+    CHECK(unit.state == ecoflow::EF_FAILED && st.inW == -1 && st.chargeLimit == -1);
+    CHECK(st.emsSoc.percent < 0 && st.pdSoc.percent < 0);
+    CHECK(unit.observe(other, 120200) && unit.advertised.percent < 0 && !unit.note);
+    pd[14] = 0;
+    CHECK(apply(fp, st, UINT32_MAX - 999) == PD);
+    CHECK(unit.charge(3999) == 0 && unit.charge(4000) == -1);
+    unit.endSession(nullptr);
+    CHECK(unit.state == ecoflow::EF_SEARCHING && st.inW < 0 && unit.charge(0) == -1);
   }
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;

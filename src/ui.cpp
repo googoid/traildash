@@ -776,7 +776,7 @@ static void renderPower(const UiState& s) {
         status = "DISCHARGING";
         sc = s.efSoc < 20 ? lc : TXT;
         if (s.efMinutes > 0) { fmtMinutes(t, sizeof t, s.efMinutes); snprintf(b, sizeof b, "%s left", t); hint = b; }
-      } else status = "IDLE";
+      } else status = s.efInW < 0 && s.efOutW < 0 ? "LEVEL ONLY" : "IDLE";
   }
   gfx.text(font_small, status, CX, 274, sc, 0);
   if (hint) gfx.text(font_tiny, hint, CX, 296, live ? DIM : 0x7A8896, 0);

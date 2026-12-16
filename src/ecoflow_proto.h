@@ -92,9 +92,17 @@ inline uint16_t u16(const uint8_t* p) { return p[0] | (uint16_t)p[1] << 8; }
 inline uint32_t u32(const uint8_t* p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 inline float f32(const uint8_t* p) { uint32_t v = u32(p); float f; memcpy(&f, &v, 4); return f; }
 
-// Decoded state; < 0 = not received yet.
+struct Charge {
+  float percent = -1;
+  uint32_t ms = 0;
+  bool fresh(uint32_t now, uint32_t age) const { return percent >= 0 && now - ms < age; }
+};
+
+// A valid heartbeat can omit the charge field or carry an invalid reading.
+// Keep each charge timestamp separate from the power and time estimates.
 struct State {
-  float soc = -1;          // %
+  Charge pdSoc, emsSoc;
+  uint32_t pdMs = 0, emsMs = 0;
   int   inW = -1;          // total input (charging) power
   int   outW = -1;         // total output power
   int   acInW = -1;        // AC charger input
@@ -102,31 +110,33 @@ struct State {
   int   minToFull = -1;    // as the unit estimates it
   int   minToEmpty = -1;
   int   chargeLimit = -1;  // max charge level set in the EcoFlow app, %
-  bool  fineSoc = false;   // soc came from the EMS float: the PD's whole percent doesn't override it
 };
 
 enum Kind { NONE = 0, PD = 1, EMS = 2 };
 
 // Apply one frame to st. Returns which heartbeat it was (NONE: not used).
-inline Kind apply(const Frame& f, State& st) {
+inline Kind apply(const Frame& f, State& st, uint32_t now) {
   if (f.cmdSet != 0x20 || f.cmdId != 0x02) return NONE;
   const uint8_t* p = f.payload;
   if (f.src == 0x02 && f.len >= 19) {
-    if (p[14] <= 100 && !st.fineSoc) st.soc = p[14];
+    st.pdMs = now;
+    if (p[14] <= 100) st.pdSoc = {(float)p[14], now};
     st.outW = u16(p + 15);
     st.inW = u16(p + 17);
-    if (f.len >= 118) { st.acInW = u16(p + 112); st.dcInW = u16(p + 116); }
+    st.acInW = f.len >= 118 ? u16(p + 112) : -1;
+    st.dcInW = f.len >= 118 ? u16(p + 116) : -1;
     return PD;
   }
   if (f.src == 0x03 && f.len >= 25) {
-    if (p[12] <= 100) st.chargeLimit = p[12];
+    st.emsMs = now;
+    st.chargeLimit = p[12] <= 100 ? p[12] : -1;
     const uint32_t full = u32(p + 17), empty = u32(p + 21);
     // 5939 min (98 h 59) is what the unit reports when there is nothing to estimate
     st.minToFull = full < 5939 ? (int)full : -1;
     st.minToEmpty = empty < 5939 ? (int)empty : -1;
     if (f.len >= 30) {   // finer than the PD's whole percent
       const float s = f32(p + 26);
-      if (s >= 0 && s <= 100.5f) { st.soc = s > 100 ? 100 : s; st.fineSoc = true; }
+      if (s >= 0 && s <= 100.5f) st.emsSoc = {s > 100 ? 100 : s, now};
     }
     return EMS;
   }
