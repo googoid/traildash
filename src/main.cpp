@@ -53,7 +53,6 @@ struct Shared {
   // 4 ms, a float would stop counting properly past ~1000 km.
   volatile double tripKm = 0, tripBKm = 0;
   volatile double odoKm = 0;   // TrailDash's own odometer, never reset; the app can correct it
-  volatile bool odoSet = false;   // just set from the app: save at once
   // engine (OBD); < -900 = not available
   volatile uint8_t obdState = 0;
   volatile float rpm = -999, coolantC = -999, volts = -999, intakeC = -999, loadPct = -999;
@@ -66,6 +65,7 @@ struct Shared {
   volatile float cmpObdKm = 0, cmpGpsKm = 0;
 };
 static Shared sh;
+static storage::StateSaver stateSaver;
 
 static void showToast(const char* msg) {
   sh.toast = msg;
@@ -74,10 +74,11 @@ static void showToast(const char* msg) {
 
 static void resetPeaks() {
   sh.peakRollL = 0; sh.peakRollR = 0; sh.peakPitchUp = 0; sh.peakPitchDn = 0;
+  stateSaver.request();
 }
 
-static void resetTrip() { sh.maxKmh = 0; sh.tripKm = 0; }
-static void resetTripB() { sh.tripBKm = 0; sh.fuelL = 0; sh.fuelKm = 0; }
+static void resetTrip() { sh.maxKmh = 0; sh.tripKm = 0; stateSaver.request(); }
+static void resetTripB() { sh.tripBKm = 0; sh.fuelL = 0; sh.fuelKm = 0; stateSaver.request(); }
 
 // dir +1 next, -1 previous
 static void changeScreen(int dir) {
@@ -238,7 +239,7 @@ static void sensorTask(void*) {
       }
       blelink::setStatus(storage::mounted(), sh.sensorOk, sh.levelSet, tilt::levelState());
       double odo;
-      if (blelink::takeOdo(odo)) { sh.odoKm = odo; sh.odoSet = true; showToast("ODOMETER SET"); }
+      if (blelink::takeOdo(odo)) { sh.odoKm = odo; stateSaver.request(); showToast("ODOMETER SET"); }
       blelink::setOdo(sh.odoKm);
 
       // GPS speed / heading / trip
@@ -595,7 +596,7 @@ static void storageTask(void*) {
                      "t_s,pitch,roll,speed_kmh,speed_src,course,rpm,coolant_c,intake_c,load_pct,throttle_pct,obd_volts,maf_gs,fuel_lph,gear,selector,trip_a_km,trip_b_km\n");
     if (!logOn) { showToast("LOG OPEN FAILED"); return; }
     saved.logNo = next;
-    if (!storage::saveState(saved)) showToast("SD WRITE FAILED");
+    stateSaver.request();
   };
   updateLog();
   {
@@ -604,7 +605,7 @@ static void storageTask(void*) {
     storage::appendText("obd.txt", b, n);
     if (cfg.obdProbe) storage::appendText("probe.txt", b, n, 32u << 20);
   }
-  uint32_t lastSave = millis(), lastLog = 0, lastSync = millis(), lastObd = 0;
+  uint32_t lastLog = 0, lastSync = millis(), lastObd = 0;
   uint32_t cfgRev = settings::revision(), cfgChangedAt = 0;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(100));
@@ -629,16 +630,9 @@ static void storageTask(void*) {
       if (!ok) showToast("SD WRITE FAILED");
     }
 
-    PersistState cur = currentState();
-    bool quick = cur.peakRollL != saved.peakRollL || cur.peakRollR != saved.peakRollR ||
-                 cur.peakPitchUp != saved.peakPitchUp || cur.peakPitchDn != saved.peakPitchDn ||
-                 cur.screen != saved.screen || sh.odoSet;   // saved within 2 s
-    bool trip = cur.maxKmh != saved.maxKmh || cur.tripKm != saved.tripKm || cur.tripBKm != saved.tripBKm ||
-                cur.fuelL != saved.fuelL || cur.odoKm != saved.odoKm;
-    if ((quick && now - lastSave >= 2000) || (trip && now - lastSave >= STATE_SAVE_S * 1000)) {
-      if (storage::saveState(cur)) { saved = cur; sh.odoSet = false; }
-      else Serial.println("[sd] state save FAILED");
-      lastSave = now;
+    if (!stateSaver.poll(now, saved, currentState)) {
+      Serial.println("[sd] state save FAILED");
+      showToast("SD WRITE FAILED");
     }
 
     if (logOn && now - lastLog >= (uint32_t)(cfg.logIntervalS * 1000)) {

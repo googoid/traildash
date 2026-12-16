@@ -52,6 +52,43 @@ static void checkRecovery() {
   assert(!storage::logWrite("no open log\n"));
 }
 
+static void checkSaveTiming() {
+  static storage::StateSaver saver;
+  static PersistState live;
+  auto snapshot = [] { return live; };
+  PersistState saved, disk;
+  live.tripKm = 12;
+  live.tripBKm = 42;
+  live.fuelL = 3;
+  assert(saver.poll(29999, saved, snapshot) && saved.tripKm == 0);
+  assert(saver.poll(30000, saved, snapshot) && saved.tripKm == 12);
+  live.tripKm = 0;
+  saver.request();
+  assert(saver.poll(30100, saved, [] {
+    PersistState copy = live;
+    live.tripBKm = live.fuelL = 0;
+    saver.request();  // second reset after the first snapshot
+    return copy;
+  }));
+  assert(storage::loadState(disk) && disk.tripKm == 0 && disk.tripBKm == 42);
+  assert(saver.poll(30200, saved, snapshot));
+  assert(storage::loadState(disk) && disk.tripBKm == 0 && disk.fuelL == 0);
+
+  live.peakRollR = 7;
+  assert(saver.poll(32199, saved, snapshot) && saved.peakRollR == 0);
+  assert(saver.poll(32200, saved, snapshot) && saved.peakRollR == 7);
+  live.peakRollR = 0;
+  live.odoKm = 50;
+  saver.request();
+  fs::rename("incl", "offline");
+  assert(!saver.poll(UINT32_MAX - 999, saved, snapshot) && saved.peakRollR == 7);
+  fs::rename("offline", "incl");
+  live.odoKm = 51;
+  assert(saver.poll(999, saved, snapshot) && saved.odoKm == 0);
+  assert(saver.poll(1000, saved, snapshot));
+  assert(storage::loadState(disk) && disk.peakRollR == 0 && disk.odoKm == 51);
+}
+
 int main() {
   const auto cwd = fs::current_path();
   const auto dir = fs::temp_directory_path() / ("traildash-sd-" + std::to_string(getpid()));
@@ -59,6 +96,7 @@ int main() {
   fs::current_path(dir);
   assert(storage::begin());
   checkRecovery();
+  checkSaveTiming();
   fs::current_path(cwd);
   fs::remove_all(dir);
   puts("storage tests passed");

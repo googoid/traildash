@@ -33,8 +33,11 @@ its tests and the updated checklist. Explain why the change is needed.
   the default and separate raw logging from active polling.
 - [x] Create drive logs exclusively. A host test corrupts the latest state, recovers
   log 7 and creates log 10 while preserving the contents of logs 8 and 9.
-- [ ] Save explicit resets promptly. Make config replacement recoverable, check
-  flush and sync results, retry failed saves and expose storage status. Exercise a
+- [x] Save trip and peak resets, odometer corrections and log numbers on the next
+  SD cycle. Retry failed state writes after two seconds. Test a second reset
+  during a save, an unavailable directory and timer wraparound.
+- [ ] Make config replacement recoverable and retry failed config and level saves.
+- [ ] Check log flush and sync results and expose storage status. Exercise a
   full card, a removed card, interrupted writes and operation without a card.
 
 ## 3. Make runtime state and measurements consistent

@@ -47,7 +47,7 @@ static bool writeFile(const char* path, const char* text) {
   size_t n = strlen(text);
   bool good = fwrite(text, 1, n, f) == n;
   good = fflush(f) == 0 && good;
-  fsync(fileno(f));
+  good = fsync(fileno(f)) == 0 && good;
   return fclose(f) == 0 && good;
 }
 
@@ -167,6 +167,26 @@ bool saveState(const PersistState& s) {
            s.odoKm,
            (unsigned long)s.logNo, (unsigned)s.screen);
   return saveRecord(recState, body);
+}
+
+bool StateSaver::poll(uint32_t now, PersistState& saved, PersistState (*snapshot)()) {
+  const uint32_t elapsed = now - lastAttempt;
+  if (failed && elapsed < 2000) return true;
+  // Take requests before sampling so a reset during the write stays pending.
+  const bool requested = pending.exchange(false);
+  const PersistState cur = snapshot();
+  if (!requested && !failed) {
+    const bool quick = cur.peakRollL != saved.peakRollL || cur.peakRollR != saved.peakRollR ||
+                       cur.peakPitchUp != saved.peakPitchUp || cur.peakPitchDn != saved.peakPitchDn ||
+                       cur.screen != saved.screen;
+    const bool trip = cur.maxKmh != saved.maxKmh || cur.tripKm != saved.tripKm || cur.tripBKm != saved.tripBKm ||
+                      cur.fuelL != saved.fuelL || cur.fuelKm != saved.fuelKm || cur.odoKm != saved.odoKm;
+    if (!(quick && elapsed >= 2000) && !(trip && elapsed >= STATE_SAVE_S * 1000)) return true;
+  }
+  lastAttempt = now;
+  failed = !saveState(cur);
+  if (!failed) saved = cur;
+  return !failed;
 }
 
 // ------------------------------------------------------------------ drive log

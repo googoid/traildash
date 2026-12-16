@@ -12,6 +12,7 @@
 // Records are written alternately to two files with a sequence number and a
 // checksum, so a power cut in the middle of a write keeps the previous version.
 #pragma once
+#include <atomic>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -35,6 +36,17 @@ bool loadLevel(float m[9]);
 bool saveLevel(const float m[9]);
 bool loadState(PersistState& s);
 bool saveState(const PersistState& s);
+
+// Sensor task requests a save. Only the SD task polls and writes the card.
+class StateSaver {
+ public:
+  void request() { pending.store(true); }
+  bool poll(uint32_t now, PersistState& saved, PersistState (*snapshot)());
+ private:
+  std::atomic<bool> pending{false};
+  bool failed = false;
+  uint32_t lastAttempt = 0;
+};
 
 // Start at the requested number and return the number actually created on success.
 bool logOpen(uint32_t& no, const char* header);
