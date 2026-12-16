@@ -54,7 +54,9 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Rebuild affected normal and danger backgrounds after live threshold changes.
   Flush the new pixels and invalidate both frame buffers' strip hashes. Host tests
   compare live roll, pitch and redline changes against a fresh boot.
-- [ ] Force redraw after failed DMA transfers.
+- [x] Skip presentation on DMA failure. Invalidate the affected buffer and redraw
+  every strip on retry, even if the requested image reverts. Exercise both caches
+  with simulated failures on the host.
 - [ ] Extract trip, fuel and speed comparison calculations into host-testable C++.
   Require both speeds above the threshold. Replay stops, source changes, GPS lag,
   long trips, fuel switches and resets.
@@ -114,5 +116,7 @@ callbacks and persistence across power loss still need bench testing.
   settings read. Retry by toggling logging after recovery.
 - [ ] On the device, check touch recovery, alarm mute, frame redraw, and serial
   `m` after a cold boot and with all links streaming. Keep large buffers in PSRAM.
+- [ ] Inject a transfer timeout on the display bench and check that the previous
+  frame remains visible until a complete new frame arrives.
 - [ ] Verify phone background reconnect, offline saves and notifications on a real
   phone. Test CAN changes on an isolated bench before vehicle validation.

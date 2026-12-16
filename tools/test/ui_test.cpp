@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "strip_cache.h"
 #include "ui.h"
 #include <array>
 #include <cassert>
@@ -23,8 +24,9 @@ static void boot() {
 
 static auto hashes(const UiState& s) {
   ui::prepare(s);
-  std::array<uint32_t, 30> result;
-  for (int i = 0; i < 30; ++i) result[i] = ui::stripHash(i * 16, 16, s);
+  std::array<uint32_t, board::StripCache::count> result;
+  for (int i = 0; i < board::StripCache::count; ++i)
+    result[i] = ui::stripHash(i * board::STRIP_ROWS, board::STRIP_ROWS, s);
   return result;
 }
 
@@ -49,13 +51,38 @@ static void checkUpdate(Screen screen, const char* edit) {
   boot();
   assert(live == frame(normal) && liveDanger == frame(danger));
   assert(flushed == 10);  // only the affected pair, once
-  for (int i = 0; i < 30; ++i) {
+  for (int i = 0; i < board::StripCache::count; ++i) {
     assert(old[i] != updated[i]);
     assert(oldDanger[i] != updatedDanger[i]);
   }
 }
 
+static void checkFrameRetry() {
+  board::StripCache buffers[2];
+  uint32_t values[board::StripCache::count]{};
+  auto hash = [](int y, int rows, void* ctx) { return static_cast<uint32_t*>(ctx)[y / rows]; };
+  auto success = [](const int*, int) { return true; };
+  auto fail = [](const int* dirty, int count) {
+    assert(count == 2 && dirty[0] == 2 && dirty[1] == 9);
+    return false;  // the first changed strip may already have been copied
+  };
+  for (auto& buffer : buffers) {
+    assert(buffer.draw(hash, values, success) == board::StripCache::count);
+    assert(buffer.draw(hash, values, success) == 0);
+  }
+  values[2] = values[9] = 1;
+  assert(buffers[0].draw(hash, values, fail) == -1);
+  assert(buffers[0].draw(hash, values, success) == board::StripCache::count);
+  assert(buffers[1].draw(hash, values, fail) == -1);
+  values[2] = values[9] = 0;  // revert before the retry, old hashes are unsafe too
+  assert(buffers[1].draw(hash, values, success) == board::StripCache::count);
+  assert(buffers[0].draw(hash, values, success) == 2);
+  assert(buffers[0].draw(nullptr, nullptr, success) == board::StripCache::count);
+  assert(buffers[0].draw(hash, values, success) == board::StripCache::count);
+}
+
 int main() {
+  checkFrameRetry();
   boot();
   checkUpdate(SCREEN_DUAL, "roll_warn=11\nroll_danger=19");
   checkUpdate(SCREEN_DUAL, "pitch_warn=14\npitch_danger=22");

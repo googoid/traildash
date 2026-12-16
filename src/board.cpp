@@ -1,4 +1,5 @@
 #include "board.h"
+#include "strip_cache.h"
 #include "config.h"
 #include <Arduino.h>
 #include <Wire.h>
@@ -254,36 +255,41 @@ static bool dmaInit(DmaPair& p) {
   if (gdma_new_link_list(&lc, &p.lrx) != ESP_OK) return false;
 
   p.done = xSemaphoreCreateBinary();
+  if (!p.done) return false;
   gdma_rx_event_callbacks_t cbs = {};
   cbs.on_recv_eof = onDmaEof;
   return gdma_register_rx_event_callbacks(p.rx, &cbs, &p) == ESP_OK;
 }
 
-static void dmaStart(DmaPair& p, void* dst, const void* src, size_t n) {
+static bool dmaStart(DmaPair& p, void* dst, const void* src, size_t n) {
   gdma_buffer_mount_config_t tb = {};
   tb.buffer = (void*)src;
   tb.length = n;
   tb.flags.mark_eof = 1;
   tb.flags.mark_final = 1;
-  gdma_link_mount_buffers(p.ltx, 0, &tb, 1, nullptr);
+  if (gdma_link_mount_buffers(p.ltx, 0, &tb, 1, nullptr) != ESP_OK) return false;
   gdma_buffer_mount_config_t rb = {};
   rb.buffer = dst;
   rb.length = n;
   rb.flags.mark_final = 1;
-  gdma_link_mount_buffers(p.lrx, 0, &rb, 1, nullptr);
+  if (gdma_link_mount_buffers(p.lrx, 0, &rb, 1, nullptr) != ESP_OK) return false;
   xSemaphoreTake(p.done, 0);
   p.busy = true;
-  gdma_start(p.rx, gdma_link_get_head_addr(p.lrx));
-  gdma_start(p.tx, gdma_link_get_head_addr(p.ltx));
+  return gdma_start(p.rx, gdma_link_get_head_addr(p.lrx)) == ESP_OK &&
+         gdma_start(p.tx, gdma_link_get_head_addr(p.ltx)) == ESP_OK;
 }
 
-static void dmaWait(DmaPair& p) {
+static bool dmaWait(DmaPair& p) {
+  if (!p.busy) return true;
+  if (xSemaphoreTake(p.done, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+  p.busy = false;
+  return true;
+}
+
+static void dmaAbort(DmaPair& p) {
   if (!p.busy) return;
-  if (xSemaphoreTake(p.done, pdMS_TO_TICKS(100)) != pdTRUE) {
-    Serial.println("[dma] timeout");
-    gdma_stop(p.tx); gdma_stop(p.rx);
-    gdma_reset(p.tx); gdma_reset(p.rx);
-  }
+  gdma_stop(p.tx); gdma_stop(p.rx);
+  gdma_reset(p.tx); gdma_reset(p.rx);
   p.busy = false;
 }
 
@@ -297,7 +303,6 @@ static uint16_t* fbs[2];
 static int backIdx = 1;
 static SemaphoreHandle_t frameSem;
 static uint16_t* strips[3];
-static constexpr int STRIP_ROWS = 16;   // 3 strips must fit in internal DMA RAM next to the BLE controller
 static constexpr size_t STRIP_BYTES = 480 * STRIP_ROWS * 2;
 static constexpr size_t FB_BYTES = 480 * 480 * 2;
 
@@ -375,45 +380,51 @@ bool displayBegin() {
 }
 
 static bool presentPending = false;
-static uint32_t lastHash[2][480 / STRIP_ROWS];
-static bool hashValid[2] = {false, false};
+static StripCache cache[2];
 
-static void waitFree() {
-  if (!presentPending) return;
-  xSemaphoreTake(frameSem, pdMS_TO_TICKS(60));   // previous front buffer released
+static bool waitFree() {
+  if (!presentPending) return true;
+  if (xSemaphoreTake(frameSem, pdMS_TO_TICKS(60)) != pdTRUE) return false;
   presentPending = false;
+  return true;
 }
 
 // Compose strips `dirty[0..nd)` into frame buffer `fb`.
-static void compose(uint16_t* fb, const uint16_t* bg, StripFn fn, void* ctx, const int* dirty, int nd) {
+static bool compose(uint16_t* fb, const uint16_t* bg, StripFn fn, void* ctx, const int* dirty, int nd) {
   // 3 SRAM strips rotate: one receiving its background, one being drawn, one being sent out.
-  if (bg && nd) dmaStart(dmaIn, strips[0], bg + dirty[0] * STRIP_ROWS * 480, STRIP_BYTES);
+  auto fetch = [&](int i) {
+    return dmaStart(dmaIn, strips[i % 3], bg + dirty[i] * STRIP_ROWS * 480, STRIP_BYTES);
+  };
+  if (bg && nd && !fetch(0)) return false;
   for (int i = 0; i < nd; i++) {
     const int k = dirty[i];
     uint16_t* cur = strips[i % 3];
-    dmaWait(dmaIn);                                   // background of this strip has arrived
-    if (bg && i + 1 < nd)                             // that buffer was last used 2 strips ago: already sent
-      dmaStart(dmaIn, strips[(i + 1) % 3], bg + dirty[i + 1] * STRIP_ROWS * 480, STRIP_BYTES);
+    if (!dmaWait(dmaIn)) return false;
+    if (bg && i + 1 < nd && !fetch(i + 1)) return false;
     fn(cur, k * STRIP_ROWS, STRIP_ROWS, ctx);
-    dmaWait(dmaOut);                                  // previous strip is out
-    dmaStart(dmaOut, fb + k * STRIP_ROWS * 480, cur, STRIP_BYTES);
+    if (!dmaWait(dmaOut)) return false;
+    if (!dmaStart(dmaOut, fb + k * STRIP_ROWS * 480, cur, STRIP_BYTES)) return false;
   }
-  dmaWait(dmaOut);
+  return dmaWait(dmaOut);
 }
 
 int drawFrame(const uint16_t* bg, StripFn fn, HashFn hashFn, void* ctx) {
-  const int n = 480 / STRIP_ROWS;
-  int dirty[n], nd = 0;
-  uint32_t hs[n];
-  for (int k = 0; k < n; k++) {
-    hs[k] = hashFn ? hashFn(k * STRIP_ROWS, STRIP_ROWS, ctx) : 0;
-    if (!hashFn || !hashValid[backIdx] || hs[k] != lastHash[backIdx][k]) dirty[nd++] = k;
-  }
-  waitFree();
-  compose(fbs[backIdx], bg, fn, ctx, dirty, nd);
-  memcpy(lastHash[backIdx], hs, sizeof hs);
-  hashValid[backIdx] = hashFn != nullptr;
-  return nd;
+  return cache[backIdx].draw(hashFn, ctx, [&](const int* dirty, int nd) {
+    if (!waitFree()) return false;
+    uint16_t* fb = fbs[backIdx];
+    if (!compose(fb, bg, fn, ctx, dirty, nd)) {
+      // A prefetch or the previous strip's output may still be in flight.
+      dmaAbort(dmaIn);
+      dmaAbort(dmaOut);
+      Serial.println("[dma] transfer failed, redrawing frame");
+      return false;
+    }
+    if (esp_lcd_panel_draw_bitmap(panel, 0, 0, 480, 480, fb) != ESP_OK) return false;
+    xSemaphoreTake(frameSem, 0);  // drop a stale event
+    presentPending = true;
+    backIdx ^= 1;
+    return true;
+  });
 }
 
 
@@ -427,7 +438,7 @@ void displayPause() {
 bool displayResume() {
   if (panel) return true;
   presentPending = false;
-  hashValid[0] = hashValid[1] = false;   // new (blank) buffers: redraw everything
+  cache[0].valid = cache[1].valid = false;   // new (blank) buffers: redraw everything
   xSemaphoreTake(frameSem, 0);
   return createPanel();
 }
@@ -447,13 +458,6 @@ void rowParityCheck(int x0, int y0, int x1, int y1, float& even, float& odd) {
     }
   even = n[0] ? s[0] / n[0] / 3 : 0;
   odd = n[1] ? s[1] / n[1] / 3 : 0;
-}
-
-void present() {
-  esp_lcd_panel_draw_bitmap(panel, 0, 0, 480, 480, fbs[backIdx]);  // zero-copy: switches scan-out buffer
-  xSemaphoreTake(frameSem, 0);                                      // drop a stale event
-  presentPending = true;                                            // drawFrame() waits before reusing
-  backIdx ^= 1;
 }
 
 }  // namespace board

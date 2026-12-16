@@ -518,8 +518,10 @@ static void renderTask(void*) {
     }
 
     ui::prepare(st);
-    board::drawFrame(ui::background(st), stripCb, hashCb, &st);
-    board::present();
+    if (board::drawFrame(ui::background(st), stripCb, hashCb, &st) < 0) {
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
     if (backlightOff) {   // back on once a complete frame is in the new buffers
       board::waitFrame();
       backlight = cfg.backlight;
@@ -683,8 +685,8 @@ static void showSplash(const char* l1, const char* l2) {
   UiState st;
   st.splash1 = l1; st.splash2 = l2;
   ui::prepare(st);
-  board::drawFrame(ui::background(st), stripCb, nullptr, &st);
-  board::present();
+  if (board::drawFrame(ui::background(st), stripCb, nullptr, &st) < 0)
+    Serial.println("[boot] splash frame failed");
 }
 
 void setup() {

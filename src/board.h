@@ -20,10 +20,10 @@ bool displayBegin();          // ST7701 + RGB panel (double buffered, PSRAM)
 // Strips whose hash matches what this buffer already holds are skipped.
 typedef void (*StripFn)(uint16_t* buf, int y0, int rows, void* ctx);
 typedef uint32_t (*HashFn)(int y0, int rows, void* ctx);
-int drawFrame(const uint16_t* bg, StripFn fn, HashFn hash, void* ctx);   // returns strips redrawn
-void present();               // queue the composed frame (non-blocking; next drawFrame waits)
-void waitFrame();
-void rowParityCheck(int x0, int y0, int x1, int y1, float& even, float& odd);   // diagnostics             // block until the last presented frame is on screen
+// Queue only a complete frame. Return strips redrawn, or -1 to retry the same buffer.
+int drawFrame(const uint16_t* bg, StripFn fn, HashFn hash, void* ctx);
+void waitFrame();   // block until the last presented frame is on screen
+void rowParityCheck(int x0, int y0, int x1, int y1, float& even, float& odd);
 void flushCache(void* p, size_t n);   // CPU cache -> PSRAM (before DMA reads it)
 // Stop the RGB panel so flash can be written safely (its interrupt reads PSRAM,
 // which is unreachable during flash operations), then start it again.
