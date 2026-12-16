@@ -37,6 +37,9 @@ static uint16_t* bgPlainD = nullptr;
 static uint16_t* bgSpeedD = nullptr;
 static uint16_t* bgEngine = nullptr;
 static uint16_t* bgEngineD = nullptr;
+static Settings frameSettings;
+static void (*flushPixels)(void*, size_t);
+static uint32_t dualVersion, engineVersion;
 
 // ------------------------------------------------------------------ helpers
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -234,8 +237,8 @@ static void drawScale(float centerDeg, float sign, float warn, float danger) {
 static void buildDual() {
   gfx.setTarget(bgDual);
   drawBgBase();
-  drawScale(0, 1, cfg.rollWarnDeg, cfg.rollDangerDeg);
-  drawScale(180, 1, cfg.pitchWarnDeg, cfg.pitchDangerDeg);
+  drawScale(0, 1, frameSettings.rollWarnDeg, frameSettings.rollDangerDeg);
+  drawScale(180, 1, frameSettings.pitchWarnDeg, frameSettings.pitchDangerDeg);
   // centre divider
   gfx.line(64, 240, 416, 240, 1.4f, Paint(0x223140));
   float diamond[8] = {240, 235, 245, 240, 240, 245, 235, 240};
@@ -312,16 +315,16 @@ static void buildEngine() {
   gfx.setTarget(bgEngine);
   drawBgBase();
   gfx.arc(CX, CY, EN_R0, EN_R1, EN_A0, EN_A1, Paint(0x17212C));
-  gfx.arc(CX, CY, EN_R1 - 4, EN_R1, rpmDeg(cfg.redlineRpm), EN_A1, Paint(RED, 0.8f));
+  gfx.arc(CX, CY, EN_R1 - 4, EN_R1, rpmDeg(frameSettings.redlineRpm), EN_A1, Paint(RED, 0.8f));
   for (int r = 0; r <= ENGINE_GAUGE_RPM; r += 250) {
     bool major = r % 1000 == 0, mid = r % 500 == 0;
     if (!mid) { radialLine(EN_TICK - 6, EN_TICK, rpmDeg(r), 1.2f, Paint(TICK2)); continue; }
-    uint32_t c = r >= cfg.redlineRpm ? RED : (major ? TICK : TICK2);
+    uint32_t c = r >= frameSettings.redlineRpm ? RED : (major ? TICK : TICK2);
     radialLine(EN_TICK - (major ? 18 : 10), EN_TICK, rpmDeg(r), major ? 2.6f : 1.6f, Paint(c));
     if (major) {
       float x, y; polar(EN_TICK - 34, rpmDeg(r), x, y);
       char b[4]; snprintf(b, sizeof b, "%d", r / 1000);
-      gfx.text(font_small, b, x, y + 6, r >= cfg.redlineRpm ? RED : DIM, 0);
+      gfx.text(font_small, b, x, y + 6, r >= frameSettings.redlineRpm ? RED : DIM, 0);
     }
   }
   gfx.text(font_tiny, "rpm", CX, EN_RPM_UNIT_Y, DIM, 0);
@@ -331,6 +334,36 @@ static void buildEngine() {
   gfx.text(font_tiny, "COOLANT  °C", EN_COL_L, EN_ROW1, DIM, 0);
   gfx.text(font_tiny, "BATTERY  V", EN_COL_R, EN_ROW1, DIM, 0);
   gfx.text(font_tiny, "AVG B  L/100 km", EN_COL_R, EN_ROW2, DIM, 0);
+}
+
+static void finishPair(uint16_t* normal, uint16_t* danger) {
+  memcpy(danger, normal, FB_BYTES);
+  gfx.setTarget(danger);
+  gfx.glowRing(CX, CY, 239, 30, RED, 0.75f);
+  if (flushPixels) {
+    flushPixels(normal, FB_BYTES);
+    flushPixels(danger, FB_BYTES);
+  }
+}
+
+static void refreshGauges(bool initial) {
+  const Settings next = settings::snapshot();
+  const bool angles = next.rollWarnDeg != frameSettings.rollWarnDeg ||
+                      next.rollDangerDeg != frameSettings.rollDangerDeg ||
+                      next.pitchWarnDeg != frameSettings.pitchWarnDeg ||
+                      next.pitchDangerDeg != frameSettings.pitchDangerDeg;
+  const bool rpm = next.redlineRpm != frameSettings.redlineRpm;
+  frameSettings = next;
+  if (initial || angles) {
+    buildDual();
+    finishPair(bgDual, bgDualD);
+    ++dualVersion;
+  }
+  if (initial || rpm) {
+    buildEngine();
+    finishPair(bgEngine, bgEngineD);
+    ++engineVersion;
+  }
 }
 
 bool begin(void* (*alloc)(size_t), void (*flush)(void*, size_t)) {
@@ -343,24 +376,18 @@ bool begin(void* (*alloc)(size_t), void (*flush)(void*, size_t)) {
   bgEngine = (uint16_t*)alloc(FB_BYTES);
   bgEngineD = (uint16_t*)alloc(FB_BYTES);
   if (!bgDual || !bgPlain || !bgDualD || !bgPlainD || !bgSpeed || !bgSpeedD || !bgEngine || !bgEngineD) return false;
-  buildDual();
+  flushPixels = flush;
+  refreshGauges(true);
   buildPlain();
+  finishPair(bgPlain, bgPlainD);
   buildSpeed();
-  buildEngine();
-  uint16_t* src[4] = {bgDual, bgPlain, bgSpeed, bgEngine};
-  uint16_t* dst[4] = {bgDualD, bgPlainD, bgSpeedD, bgEngineD};
-  for (int i = 0; i < 4; i++) {
-    memcpy(dst[i], src[i], FB_BYTES);
-    gfx.setTarget(dst[i]);
-    gfx.glowRing(CX, CY, 239, 30, RED, 0.75f);
-  }
-  if (flush) for (uint16_t* b : {bgDual, bgPlain, bgSpeed, bgEngine, bgDualD, bgPlainD, bgSpeedD, bgEngineD}) flush(b, FB_BYTES);
+  finishPair(bgSpeed, bgSpeedD);
   return true;
 }
 
 bool inDanger(const UiState& s) {
   if (!s.sensorOk) return false;
-  return fabsf(s.roll) >= cfg.rollDangerDeg || fabsf(s.pitch) >= cfg.pitchDangerDeg;
+  return fabsf(s.roll) >= frameSettings.rollDangerDeg || fabsf(s.pitch) >= frameSettings.pitchDangerDeg;
 }
 
 // ------------------------------------------------------------------ screens
@@ -394,8 +421,8 @@ static void renderNoSensor() {
 static void renderDual(const UiState& s) {
   if (!s.sensorOk) { renderNoSensor(); return; }
   const float roll = clampf(s.roll, -52, 52), pitch = clampf(s.pitch, -52, 52);
-  uint32_t rc = sevColor(s.roll, cfg.rollWarnDeg, cfg.rollDangerDeg);
-  uint32_t pc = sevColor(s.pitch, cfg.pitchWarnDeg, cfg.pitchDangerDeg);
+  uint32_t rc = sevColor(s.roll, frameSettings.rollWarnDeg, frameSettings.rollDangerDeg);
+  uint32_t pc = sevColor(s.pitch, frameSettings.pitchWarnDeg, frameSettings.pitchDangerDeg);
 
   // ---- ROLL (top) ----
   gfx.arc(CX, CY, 222, 228, fminf(0, roll), fmaxf(0, roll), Paint(rc));
@@ -428,9 +455,9 @@ static void renderDual(const UiState& s) {
   // ---- numbers ----
   char b[12];
   fmtDeg(b, s.roll);
-  gfx.text(font_huge, b, CX + 10, 230, fabsf(s.roll) >= cfg.rollWarnDeg ? rc : TXT, 0);
+  gfx.text(font_huge, b, CX + 10, 230, fabsf(s.roll) >= frameSettings.rollWarnDeg ? rc : TXT, 0);
   fmtDeg(b, s.pitch);
-  gfx.text(font_huge, b, CX + 10, 318, fabsf(s.pitch) >= cfg.pitchWarnDeg ? pc : TXT, 0);
+  gfx.text(font_huge, b, CX + 10, 318, fabsf(s.pitch) >= frameSettings.pitchWarnDeg ? pc : TXT, 0);
 
   const char* rdir = s.roll > 0.5f ? "RIGHT" : (s.roll < -0.5f ? "LEFT" : "LEVEL");
   const char* pdir = s.pitch > 0.5f ? "UP" : (s.pitch < -0.5f ? "DOWN" : "LEVEL");
@@ -468,10 +495,10 @@ static void renderPeaks(const UiState& s) {
   gfx.line(170, 108, 310, 108, 1.2f, Paint(ACCENT, 0.35f));
   gfx.line(CX, 140, CX, 380, 1.2f, Paint(FAINT));
   gfx.line(110, 260, 370, 260, 1.2f, Paint(FAINT));
-  peakCell(165, 200, "ROLL LEFT", s.peakRollL, cfg.rollWarnDeg, cfg.rollDangerDeg, -1);
-  peakCell(315, 200, "ROLL RIGHT", s.peakRollR, cfg.rollWarnDeg, cfg.rollDangerDeg, 1);
-  peakCell(165, 320, "NOSE UP", s.peakPitchUp, cfg.pitchWarnDeg, cfg.pitchDangerDeg, -1);
-  peakCell(315, 320, "NOSE DOWN", s.peakPitchDn, cfg.pitchWarnDeg, cfg.pitchDangerDeg, 1);
+  peakCell(165, 200, "ROLL LEFT", s.peakRollL, frameSettings.rollWarnDeg, frameSettings.rollDangerDeg, -1);
+  peakCell(315, 200, "ROLL RIGHT", s.peakRollR, frameSettings.rollWarnDeg, frameSettings.rollDangerDeg, 1);
+  peakCell(165, 320, "NOSE UP", s.peakPitchUp, frameSettings.pitchWarnDeg, frameSettings.pitchDangerDeg, -1);
+  peakCell(315, 320, "NOSE DOWN", s.peakPitchDn, frameSettings.pitchWarnDeg, frameSettings.pitchDangerDeg, 1);
   gfx.text(font_tiny, "DOUBLE-TAP TO RESET", CX, 412, DIM, 0);
   gfx.text(font_tiny, s.levelSet ? "LEVEL REFERENCE SET" : "LEVEL NOT SET  -  HOLD 2 s", CX, 432,
            s.levelSet ? 0x4E5D6B : AMBER, 0);
@@ -581,7 +608,7 @@ static void renderEngine(const UiState& s) {
 
   // ---- rev gauge + number ----
   if (has(s.rpm)) {
-    const float red = cfg.redlineRpm;
+    const float red = frameSettings.redlineRpm;
     uint32_t c = s.rpm >= red ? RED : s.rpm >= red - 500 ? AMBER : ACCENT;
     float d = rpmDeg(s.rpm);
     if (s.rpm > 20) gfx.arc(CX, CY, EN_R0, EN_R1, EN_A0, d, Paint(c));
@@ -910,6 +937,7 @@ const uint16_t* background(const UiState& s) {
 
 void prepare(const UiState& s) {
   gfx.resetClip();
+  refreshGauges(false);
   gfx.beginRecord();
   if (s.testPattern) {
     renderTestPattern();
@@ -935,6 +963,10 @@ uint32_t stripHash(int y0, int rows, const UiState& s) {
   uintptr_t bg = (uintptr_t)background(s);
   h = (h ^ (uint32_t)bg) * 16777619u;
   h = (h ^ (uint32_t)s.screen) * 16777619u;
+  // Background addresses stay the same when rebuilt in place. Both frame
+  // buffers must miss their old hashes when this screen is next drawn.
+  if (s.screen == SCREEN_DUAL) h = (h ^ dualVersion) * 16777619u;
+  if (s.screen == SCREEN_ENGINE) h = (h ^ engineVersion) * 16777619u;
   return h;
 }
 
@@ -945,9 +977,9 @@ void renderStrip(uint16_t* buf, int y0, int rows, const UiState& s) {
 }
 
 void renderFull(uint16_t* fb, const UiState& s) {
+  prepare(s);
   const uint16_t* bg = background(s);
   if (bg) memcpy(fb, bg, FB_BYTES);
-  prepare(s);
   renderStrip(fb, 0, 480, s);
 }
 

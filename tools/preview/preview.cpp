@@ -130,8 +130,8 @@ int main(int argc, char** argv) {
   for (auto& sh : shots) {
     auto t0 = std::chrono::high_resolution_clock::now();
     // render in 32-row strips like the device does
-    const uint16_t* bg = ui::background(sh.s);
     ui::prepare(sh.s);
+    const uint16_t* bg = ui::background(sh.s);
     static uint16_t strip[480 * 32];
     for (int y0 = 0; y0 < 480; y0 += 32) {
       if (bg) memcpy(strip, bg + y0 * 480, sizeof strip);

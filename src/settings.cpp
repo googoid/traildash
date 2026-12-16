@@ -7,10 +7,18 @@
 #include <string.h>
 #include <strings.h>
 #include <math.h>
+#include <mutex>
 
 Settings cfg;
 
 namespace settings {
+
+static std::mutex configMutex;
+
+Settings snapshot() {
+  std::lock_guard<std::mutex> lock(configMutex);
+  return cfg;
+}
 
 bool parseKv(const char* text, void (*fn)(const char*, const char*, void*), void* ctx) {
   bool valid = true;
@@ -141,6 +149,7 @@ static void fixup(Settings& s) {
 }
 
 void apply(const char* text, void (*rejected)(const char*)) {
+  std::lock_guard<std::mutex> lock(configMutex);
   ApplyCtx c{&cfg, rejected};
   parseKv(text, applyOne, &c);
   fixup(cfg);
@@ -150,6 +159,7 @@ static volatile uint32_t rev = 0;
 uint32_t revision() { return rev; }
 
 static bool updateValidated(const char* text, double* phoneOdo) {
+  std::lock_guard<std::mutex> lock(configMutex);
   Settings s = cfg;
   ApplyCtx c{&s, nullptr, phoneOdo};
   if (!parseKv(text, applyOne, &c) || !c.accepted || c.invalid) return false;

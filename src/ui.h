@@ -62,11 +62,11 @@ namespace ui {
 // flush: writes CPU cache back to memory for a buffer (so DMA can read it); may be null.
 bool begin(void* (*alloc)(size_t), void (*flush)(void*, size_t));
 
-// Static background for the current screen (full frame, or nullptr if the screen
+// Build the frame's display list and refresh gauge backgrounds before reading either.
+void prepare(const UiState& s);
+// Static background for the prepared screen (full frame, or nullptr if the screen
 // draws every pixel itself). The strip buffer must be pre-filled from it.
 const uint16_t* background(const UiState& s);
-// Build the frame's display list (call once per frame, before renderStrip).
-void prepare(const UiState& s);
 // Identity of a strip's content (after prepare); equal hash => identical pixels.
 uint32_t stripHash(int y0, int rows, const UiState& s);
 // Draw rows [y0, y0+rows) of the frame into buf (480*rows pixels).

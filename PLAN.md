@@ -51,9 +51,10 @@ its tests and the updated checklist. Explain why the change is needed.
 - [ ] Give the sensor task ownership of vehicle state. Publish coherent snapshots
   to rendering, BLE and storage. Queue commands, bound integration after stalls and
   move blocking serial work out of the 250 Hz loop.
-- [ ] Rebuild affected normal and danger backgrounds after live threshold changes.
-  Flush the new pixels and invalidate both frame buffers' strip hashes. Compare a
-  live change against a fresh boot. Force redraw after failed DMA transfers.
+- [x] Rebuild affected normal and danger backgrounds after live threshold changes.
+  Flush the new pixels and invalidate both frame buffers' strip hashes. Host tests
+  compare live roll, pitch and redline changes against a fresh boot.
+- [ ] Force redraw after failed DMA transfers.
 - [ ] Extract trip, fuel and speed comparison calculations into host-testable C++.
   Require both speeds above the threshold. Replay stops, source changes, GPS lag,
   long trips, fuel switches and resets.

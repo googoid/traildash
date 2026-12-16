@@ -34,6 +34,8 @@ inline float fuelGPerL(uint8_t fuel) { return fuel == FUEL_LPG ? FUEL_LPG_G_PER_
 inline const char* fuelName(uint8_t fuel) { return fuel == FUEL_LPG ? "lpg" : "petrol"; }
 
 namespace settings {
+// Consistent copy for work that spans multiple settings or an entire frame.
+Settings snapshot();
 // Calls fn for every "key = value" line ('#' starts a comment; spaces trimmed).
 // Returns false if a malformed or oversized line was skipped.
 bool parseKv(const char* text, void (*fn)(const char* key, const char* val, void* ctx), void* ctx);
