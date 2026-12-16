@@ -61,10 +61,14 @@ private struct SettingsForm: View {
 
     var body: some View {
         Form {
-            if !config.hasCard {
+            if !config.hasCard || config.hadCardError {
                 Section {
                     Label {
-                        Text("No SD card in TrailDash. Changes work now but are lost when it powers off.")
+                        if !config.hasCard {
+                            Text("No SD card in TrailDash. Changes work now but are lost when it powers off.")
+                        } else {
+                            Text("TrailDash reported an SD card error since startup. Some changes or logs may be missing. Check the card and available space.")
+                        }
                     } icon: {
                         Image(systemName: "sdcard").foregroundStyle(.orange)
                     }

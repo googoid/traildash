@@ -11,7 +11,9 @@
 // Settings (same service). Text, "key=value" lines, '\n'-separated:
 //   read   "v=1", device status (card, sensor, level, leveling: 0/1, read-only),
 //          level_result=idle|running|applied|interrupted|timeout (last attempt, read-only),
-//          "odo=<km>" (total distance, 0.1 km), then app settings in config.txt syntax
+//          "odo=<km>" (total distance, 0.1 km),
+//          sd_error=0|1 (config load or SD write failed since boot, read-only),
+//          then app settings in config.txt syntax
 //          (settings::formatCompact)
 //   write  only the app settings above (can_listen and ecoflow_user stay local),
 //          e.g. "backlight=60\n", clamped like config.txt,

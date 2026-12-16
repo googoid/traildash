@@ -2,6 +2,7 @@
 #include "config.h"
 #include "remote.h"
 #include "settings.h"
+#include "storage.h"
 #include "imu_link.h"
 #include <Arduino.h>
 #include <NimBLEDevice.h>
@@ -86,9 +87,10 @@ class CfgCb : public NimBLECharacteristicCallbacks {
     portENTER_CRITICAL(&mux);
     const double odo = odoKm;
     portEXIT_CRITICAL(&mux);
-    int n = snprintf(buf, size, "v=%d\ncard=%d\nsensor=%d\nlevel=%d\nleveling=%d\nlevel_result=%s\nodo=%.1f\n",
+    int n = snprintf(buf, size, "v=%d\ncard=%d\nsensor=%d\nlevel=%d\nleveling=%d\nlevel_result=%s\nodo=%.1f\nsd_error=%d\n",
                      CFG_PROTO_VER, st & 1, (st >> 1) & 1, (st >> 2) & 1, level == tilt::LevelState::Running,
-                     result, odo);
+                     result, odo, storage::hadError());
+    if (n < 0 || (size_t)n >= size) return;
     n += settings::formatCompact(buf + n, size - n);
     c->setValue((const uint8_t*)buf, n);   // long reads: called once, the rest is read from this copy
   }

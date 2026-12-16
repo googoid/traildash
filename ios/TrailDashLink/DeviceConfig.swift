@@ -31,6 +31,7 @@ struct DeviceConfig: Equatable {
     // Device status (read-only)
     var protocolVersion: Int { Int(values[Key.version] ?? "") ?? 0 }
     var hasCard: Bool { bool(Key.card) }
+    var hadCardError: Bool { values["sd_error"] == "1" }
     var sensorLive: Bool { bool(Key.sensor) }
     var levelSet: Bool { bool(Key.level) }
     var leveling: Bool { bool(Key.leveling) }

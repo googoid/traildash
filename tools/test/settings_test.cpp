@@ -28,7 +28,7 @@ int main() {
                           "speed_correction=9%", "backlight=", "redline=1e500", "log=yes",
                           "odo=", "odo=-2", "odo=nan", "odo=10000000", "odo=17km",
                           "remote_forward=+xy", "can_listen=0", "ecoflow_user=42", "unknown=1",
-                          "fuel=other", "missing_equals"}) {
+                          "fuel=other", "missing_equals", "sd_error=0"}) {
     assert(!settings::updateFromPhone((std::string("backlight=42\nodo=100\n") + bad).c_str(), odo));
     assert(odo < 0 && cfg.backlight == brightness && settings::revision() == revision);
     assert(cfg.canListen && !strcmp(cfg.ecoflowUser, "12345"));

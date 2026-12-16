@@ -3,6 +3,15 @@ import Foundation
 @main
 struct LevelTest {
     static func main() throws {
+        let legacy = DeviceConfig(data: Data("card=1\n".utf8))
+        precondition(legacy.hasCard && !legacy.hadCardError)
+        let healthy = DeviceConfig(data: Data("card=1\nsd_error=0\n".utf8))
+        precondition(healthy.hasCard && !healthy.hadCardError)
+        let failed = DeviceConfig(data: Data("card=1\nsd_error=1\n".utf8))
+        precondition(failed.hasCard && failed.hadCardError)
+        let absent = DeviceConfig(data: Data("card=0\nsd_error=0\n".utf8))
+        precondition(!absent.hasCard && !absent.hadCardError)
+
         func status(_ busy: Bool, _ result: String? = nil, sensor: Bool = true) -> DeviceConfig {
             var s = DeviceConfig()
             s.set("sensor", sensor ? "1" : "0")
@@ -34,6 +43,6 @@ struct LevelTest {
             let done = try attempt.finished(status(false, legacy ? nil : "applied"), expired: false)
             precondition(!running && done)
         }
-        print("iOS level tests passed")
+        print("iOS level and SD status tests passed")
     }
 }
