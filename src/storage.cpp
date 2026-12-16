@@ -20,6 +20,13 @@ namespace storage {
 
 static bool ok = false;
 bool mounted() { return ok; }
+static std::atomic<bool> cardError{false};
+bool hadError() { return cardError.load(); }
+
+static bool checked(bool good) {
+  if (!good) cardError.store(true);
+  return good;
+}
 
 static uint32_t fnv(const char* p, size_t n) {
   uint32_t h = 2166136261u;
@@ -42,13 +49,15 @@ static bool readFile(const char* path, char* buf, size_t size) {
   return true;
 }
 
+static bool syncFile(FILE* f) {
+  return fflush(f) == 0 && !ferror(f) && fsync(fileno(f)) == 0;
+}
+
 static bool writeFile(const char* path, const char* text) {
   FILE* f = fopen(path, "w");
   if (!f) return false;
   size_t n = strlen(text);
-  bool good = fwrite(text, 1, n, f) == n;
-  good = fflush(f) == 0 && good;
-  good = fsync(fileno(f)) == 0 && good;
+  bool good = fwrite(text, 1, n, f) == n && syncFile(f);
   return fclose(f) == 0 && good;
 }
 
@@ -131,7 +140,7 @@ bool saveLevel(const float m[9]) {
   char body[200];
   snprintf(body, sizeof body, "mount=%.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f\n",
            m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
-  return saveRecord(recLevel, body);
+  return checked(saveRecord(recLevel, body));
 }
 
 bool loadState(PersistState& s) {
@@ -167,7 +176,7 @@ bool saveState(const PersistState& s) {
            s.peakRollL, s.peakRollR, s.peakPitchUp, s.peakPitchDn, s.maxKmh, s.tripKm, s.tripBKm, s.fuelL, s.fuelKm,
            s.odoKm,
            (unsigned long)s.logNo, (unsigned)s.screen);
-  return saveRecord(recState, body);
+  return checked(saveRecord(recState, body));
 }
 
 bool StateSaver::poll(uint32_t now, PersistState& saved, PersistState (*snapshot)()) {
@@ -204,34 +213,34 @@ bool logOpen(uint32_t& no, const char* header) {
     if (fd < 0) {
       if (errno == EEXIST) continue;
       Serial.printf("[sd] can't create %s (errno %d)\n", path, errno);
-      return false;
+      return checked(false);
     }
     FILE* f = fdopen(fd, "w");
-    if (!f) { close(fd); return false; }
-    if (fputs(header, f) < 0 || fflush(f) != 0 || fsync(fd) != 0) {
+    if (!f) { close(fd); return checked(false); }
+    if (fputs(header, f) < 0 || !syncFile(f)) {
       fclose(f);
-      return false;
+      return checked(false);
     }
     logF = f;
     no = candidate;
     Serial.printf("[sd] drive log %s\n", path);
     return true;
   }
-  return false;
+  return checked(false);
 }
 
-bool logWrite(const char* line) { return logF && fputs(line, logF) >= 0; }
+bool logWrite(const char* line) { return logF && checked(fputs(line, logF) >= 0 && !ferror(logF)); }
 
-void logSync() {
-  if (!logF) return;
-  fflush(logF);
-  fsync(fileno(logF));   // updates the file size in the directory: rows survive a power cut
+bool logSync() {
+  return !logF || checked(syncFile(logF));
 }
 
-void logClose() {
-  if (!logF) return;
-  fclose(logF);
+bool logClose() {
+  if (!logF) return true;
+  bool good = syncFile(logF);
+  good = fclose(logF) == 0 && good;
   logF = nullptr;
+  return checked(good);
 }
 
 bool appendText(const char* name, const char* text, size_t len, size_t maxBytes) {
@@ -245,9 +254,9 @@ bool appendText(const char* name, const char* text, size_t len, size_t maxBytes)
     rename(path, old);
   }
   FILE* f = fopen(path, "a");
-  if (!f) return false;
-  bool good = fwrite(text, 1, len, f) == len;
-  return fclose(f) == 0 && good;
+  if (!f) return checked(false);
+  bool good = fwrite(text, 1, len, f) == len && syncFile(f);
+  return checked(fclose(f) == 0 && good);
 }
 
 static void listDir(const char* path, const char* prefix) {
@@ -353,7 +362,7 @@ bool begin() {
   mkdir(SDDIR, 0777);
 
   char* buf = (char*)heap_caps_malloc(configSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  Serial.printf("[sd] config.txt %s\n", buf && loadConfig(buf) ? "ready" : "load or creation FAILED");
+  Serial.printf("[sd] config.txt %s\n", checked(buf && loadConfig(buf)) ? "ready" : "load or creation FAILED");
   heap_caps_free(buf);
   return true;
 }
@@ -361,10 +370,10 @@ bool begin() {
 bool saveConfig() {
   if (!ok) return false;
   char* buf = (char*)heap_caps_malloc(configSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!buf) return false;
+  if (!buf) return checked(false);
   bool good = replaceConfig(buf);
   heap_caps_free(buf);
-  return good;
+  return checked(good);
 }
 
 void SettingsSaver::queueLevel(const float m[9]) {

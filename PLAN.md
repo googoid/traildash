@@ -40,8 +40,10 @@ its tests and the updated checklist. Explain why the change is needed.
   both sides of the rename, failed staging and deliberate deletion for defaults.
 - [x] Retry failed SD config and level saves after two seconds. Preserve the
   slider debounce and let newer changes supersede pending values.
-- [ ] Check log flush and sync results and expose storage status. Exercise a
-  full card, a removed card, interrupted writes and operation without a card.
+- [x] Check log writes, flushes, syncs and closes. Stop a failed drive log,
+  warn on screen and report SD errors since boot through serial `v`. Test a
+  file size limit, missing directory and startup without a mounted card.
+- [ ] Report SD errors in the iPhone device settings, including older firmware.
 
 ## 3. Make runtime state and measurements consistent
 
@@ -105,6 +107,8 @@ callbacks and persistence across power loss still need bench testing.
 - [ ] Repeat drive log recovery on FAT32 with existing CSVs and a stale counter.
   Check that the new header and file number survive a power cycle. Interrupt a
   config change and verify that one complete settings file is recovered.
+- [ ] On the bench, run with no card, a full card and a card removed during
+  logging. Check the warnings and retry by toggling logging after recovery.
 - [ ] On the device, check touch recovery, alarm mute, frame redraw, and serial
   `m` after a cold boot and with all links streaming. Keep large buffers in PSRAM.
 - [ ] Verify phone background reconnect, offline saves and notifications on a real

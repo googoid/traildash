@@ -1,11 +1,14 @@
 #include "storage.h"
 #include "settings.h"
+#include <SD_MMC.h>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <csignal>
+#include <sys/resource.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -14,6 +17,29 @@ static std::string readText(const char* path) {
   std::ifstream f(path, std::ios::binary);
   assert(f);
   return {std::istreambuf_iterator<char>(f), {}};
+}
+
+static void checkWriteFailure() {
+  uint32_t no = 1;
+  assert(storage::logOpen(no, "h\n"));
+  assert(storage::logSync() && !storage::hadError());
+  // Cap this process's files at the header length. A buffered write may only
+  // report the lack of space once it reaches fflush.
+  struct rlimit original;
+  assert(getrlimit(RLIMIT_FSIZE, &original) == 0);
+  struct rlimit limit = original;
+  limit.rlim_cur = 2;
+  auto handler = std::signal(SIGXFSZ, SIG_IGN);
+  assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+  assert(!storage::logWrite("row\n") || !storage::logSync());
+  assert(storage::hadError());
+  assert(!storage::logClose() && !storage::logWrite("closed\n"));
+  assert(!storage::saveConfig());
+  assert(setrlimit(RLIMIT_FSIZE, &original) == 0);
+  std::signal(SIGXFSZ, handler);
+  assert(readText("incl/logs/00001.csv") == "h\n");
+  assert(storage::logOpen(no, "new\n") && no == 2);
+  assert(storage::logClose() && storage::hadError());
 }
 
 static void checkRecovery() {
@@ -160,7 +186,14 @@ int main() {
   const auto dir = fs::temp_directory_path() / ("traildash-sd-" + std::to_string(getpid()));
   if (!fs::create_directory(dir)) return 1;
   fs::current_path(dir);
+  SD_MMC.present = false;
+  assert(!storage::begin() && !storage::mounted());
+  uint32_t no = 1;
+  assert(!storage::saveConfig() && !storage::logOpen(no, "header\n"));
+  assert(!fs::exists("incl") && !storage::hadError());
+  SD_MMC.present = true;
   assert(storage::begin());
+  checkWriteFailure();
   checkRecovery();
   checkSaveTiming();
   checkConfigRecovery();

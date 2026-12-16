@@ -357,8 +357,9 @@ static void sensorTask(void*) {
       }
       else if (c == 'v')
         Serial.printf("[state] screen %u, trip A %.2f km, max %.0f km/h, trip B %.2f km, fuel %.2f L over %.2f km, "
-                      "compared %.2f km, odometer %.1f km\n", sh.screen, sh.tripKm, sh.maxKmh, sh.tripBKm, sh.fuelL,
-                      sh.fuelKm, sh.cmpGpsKm, (double)sh.odoKm);
+                      "compared %.2f km, odometer %.1f km, SD %s\n", sh.screen, sh.tripKm, sh.maxKmh, sh.tripBKm, sh.fuelL,
+                      sh.fuelKm, sh.cmpGpsKm, (double)sh.odoKm,
+                      !storage::mounted() ? "absent" : storage::hadError() ? "error since boot" : "mounted");
       else if (c == 'e') ecoflow::printStatus();
       else if (c == 'u') {   // "u<digits>": EcoFlow account user ID (saved to config.txt like a phone app change)
         char line[48] = "ecoflow_user=";
@@ -588,10 +589,17 @@ static void fmtOpt(char* b, size_t n, bool ok, const char* fmt, float v) {
 static void storageTask(void*) {
   // Drive log: opened here, and started / stopped when the phone app switches it.
   bool logOn = false, logRequested = false;
+  auto stopLog = [&](bool failed) {
+    logOn = false;
+    if (!storage::logClose() || failed) {
+      Serial.println("[sd] drive log write FAILED, toggle logging to retry");
+      showToast("LOG WRITE FAILED");
+    }
+  };
   auto updateLog = [&] {
     if (cfg.log == logRequested) return;
     logRequested = cfg.log;
-    if (!logRequested) { storage::logClose(); logOn = false; return; }
+    if (!logRequested) { stopLog(false); return; }
     uint32_t next = saved.logNo + 1;
     logOn = storage::logOpen(next,
                      "t_s,pitch,roll,speed_kmh,speed_src,course,rpm,coolant_c,intake_c,load_pct,throttle_pct,obd_volts,maf_gs,fuel_lph,gear,selector,trip_a_km,trip_b_km\n");
@@ -646,9 +654,12 @@ static void storageTask(void*) {
       snprintf(line, sizeof line, "%.1f,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%.3f,%.3f\n", now * 1e-3f, pit,
                rol, spd, src, crs, rpm, cool, intk, load, thr, volt, maf, fuel, gear, sel, (double)sh.tripKm,
                (double)sh.tripBKm);
-      storage::logWrite(line);
+      if (!storage::logWrite(line)) stopLog(true);
     }
-    if (now - lastSync >= LOG_SYNC_S * 1000) { lastSync = now; storage::logSync(); }
+    if (logOn && now - lastSync >= LOG_SYNC_S * 1000) {
+      lastSync = now;
+      if (!storage::logSync()) stopLog(true);
+    }
     if (now - lastObd >= 2000) {
       lastObd = now;
       static char* ob = (char*)heap_caps_malloc(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -714,6 +725,7 @@ void setup() {
   board::fadeBacklight(cfg.backlight, 0, FADE_OUT_MS);
 
   if (!storage::mounted()) showToast("NO SD CARD");
+  else if (storage::hadError()) showToast("SD CONFIG FAILED");
 
   xTaskCreatePinnedToCore(sensorTask, "sensors", 6144, nullptr, 5, nullptr, 1);
   xTaskCreatePinnedToCore(renderTask, "render", 8192, nullptr, 3, nullptr, 0);

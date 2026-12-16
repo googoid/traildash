@@ -32,6 +32,7 @@ namespace storage {
 // (the panel's init SPI shares pins with the card) and before ui::begin().
 bool begin();
 bool mounted();
+bool hadError();   // config load or SD write failed since boot
 
 bool loadLevel(float m[9]);
 bool saveLevel(const float m[9]);
@@ -52,8 +53,8 @@ class StateSaver {
 // Start at the requested number and return the number actually created on success.
 bool logOpen(uint32_t& no, const char* header);
 bool logWrite(const char* line);   // buffered
-void logSync();                    // push buffered rows to the card (call every few seconds)
-void logClose();
+bool logSync();                    // push buffered rows to the card (call every few seconds)
+bool logClose();
 
 // Rewrite config.txt from cfg (settings changed in the phone app).
 bool saveConfig();
