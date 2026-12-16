@@ -1,0 +1,95 @@
+# TrailDash improvement plan
+
+Baseline for the review is `bffb8a3`. Work in small changes with a regression test for
+each reproduced failure. A checked item means the implementation and its local checks
+passed. Hardware validation is tracked separately. After each completed step, run
+the relevant checks and make a separate local commit with the implementation,
+its tests and the updated checklist. Explain why the change is needed.
+
+## 1. Protect calibration and controls
+
+- [ ] Cancel Set Level on disconnect, stale samples or timeout. Discard old samples,
+  keep the previous mount and require a new request after reconnection. Replay the
+  interrupted calibration with the sensor returning at 30° and verify it still reads 30°.
+- [ ] Report the outcome over BLE. The iPhone must show an error on interruption,
+  failed status reads or timeout, including when an older level reference exists.
+  Keep the existing settings keys for older clients.
+- [ ] Cancel a pending touch gesture after I²C failures. A stale press must
+  never become a tap, swipe, trip reset or calibration. Muting during a chirp must
+  turn off the buzzer on the next control tick.
+- [ ] Clarify the calibration gesture and default CAN behavior in the quick start.
+- [ ] Validate the configured forward axis and stationary sample window before
+  replacing a mount. Tune motion limits against recorded stationary and moving data.
+
+## 2. Constrain device changes and protect stored data
+
+- [ ] Parse complete, finite values. Keep listen-only enabled for malformed CAN
+  settings. Test blank, mistyped, non-finite and boundary values. Restrict BLE writes
+  to documented app settings and validate odometer corrections separately.
+- [ ] Add physical enrollment for the phone and IMU, separate their permissions and
+  provide a local reset procedure. Plan credential writes around the panel's flash
+  restriction. Verify reconnection with both devices and the Delta 2 active.
+- [ ] Keep intrusive CAN diagnostics in the bench build. Preserve listen-only as
+  the default and separate raw logging from active polling.
+- [ ] Create drive logs exclusively. Reproduce recovery from a corrupt latest state
+  and verify every existing CSV remains byte-for-byte intact.
+- [ ] Save explicit resets promptly. Make config replacement recoverable, check
+  flush and sync results, retry failed saves and expose storage status. Exercise a
+  full card, a removed card, interrupted writes and operation without a card.
+
+## 3. Make runtime state and measurements consistent
+
+- [ ] Give the sensor task ownership of vehicle state. Publish coherent snapshots
+  to rendering, BLE and storage. Queue commands, bound integration after stalls and
+  move blocking serial work out of the 250 Hz loop.
+- [ ] Rebuild affected normal and danger backgrounds after live threshold changes.
+  Flush the new pixels and invalidate both frame buffers' strip hashes. Compare a
+  live change against a fresh boot. Force redraw after failed DMA transfers.
+- [ ] Extract trip, fuel and speed comparison calculations into host-testable C++.
+  Require both speeds above the threshold. Replay stops, source changes, GPS lag,
+  long trips, fuel switches and resets.
+- [ ] Track EcoFlow charge measurements by source and age. Test EMS loss with
+  continuing PD packets and clear session data on reconnect.
+- [ ] Check sensor initialization, recover from repeated read failures and record
+  timing gaps. Add opt-in binary IMU replay before changing filter tuning.
+- [ ] Validate OBD response lengths and deadlines, reset stale values on rediscovery
+  and isolate Toyota decoding. Use captured replies for tests. Measure queue drops
+  and replace large PSRAM shifts inside critical sections.
+- [ ] Handle failed task, display and buffer initialization. Record DMA headroom,
+  task stack margins, queue overflow and SD latency under simultaneous load.
+
+## 4. Make the iPhone log dependable
+
+- [ ] Keep forms open on save failure, show local-only storage status and offer
+  retry. Accept a zero baseline, reject malformed numbers and flag inconsistent
+  odometer sequences. Test consumption and costs over a known set of fills.
+- [ ] Refresh odometer independently of GPS, skip startup placeholders and associate
+  cached readings with the device. Test denied location and reconnects.
+- [ ] Preserve reminders after fetch errors and record notification success only
+  after scheduling succeeds. Verify denied permissions and synchronized edits.
+- [ ] Exercise disabled Bluetooth restoration, failed discovery and missing callbacks.
+  Ensure old connections cannot complete actions on a new device.
+
+## 5. Automate checks and improve usability
+
+- [ ] Run host tests, all three PlatformIO builds, unsigned iOS build and Swift tests
+  in CI. Render the complete preview set using 16-row strips, including the missing
+  power-unreadable case. Fail CAD checks on interference or invalid solids.
+- [ ] Update documentation for actual screen layouts, filter behavior, supported
+  CAN modes and troubleshooting. Separate GPS source from CAN status on screen.
+- [ ] After the reliability work, prioritize first-run guidance, configurable screens,
+  brightness profiles, trip summaries and comparison of measured LPG fills with
+  estimated consumption. Keep historical reference data out of the user's log.
+
+## Verification
+
+- Run `tools/test/run.sh` for host regressions and `~/.platformio/penv/bin/pio run`
+  from each affected firmware project. Build TrailDashLink for a generic simulator
+  without signing. Use a temporary output directory for preview comparisons.
+- [ ] On the bench, interrupt calibration with a saved mount and again without one.
+  Confirm the display and phone agree, reconnect at an angle, retry on level ground
+  and power-cycle. Repeat with and without microSD.
+- [ ] On the device, check touch recovery, alarm mute, frame redraw, and serial
+  `m` after a cold boot and with all links streaming. Keep large buffers in PSRAM.
+- [ ] Verify phone background reconnect, offline saves and notifications on a real
+  phone. Test CAN changes on an isolated bench before vehicle validation.
