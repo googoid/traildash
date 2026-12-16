@@ -8,6 +8,63 @@
 #include "settings.h"
 #include "tilt.h"
 
+namespace board {
+static bool pin = false, statusOk = true, pointOk = true, ackOk = true;
+static uint8_t report = 0x81;  // ready, one finger
+void buzzer(bool value) { pin = value; }
+void exio(uint8_t, bool) {}
+bool i2cRead16(uint8_t, uint16_t reg, uint8_t* p, size_t) {
+  if (reg == 0x814E) { p[0] = report; return statusOk; }
+  return pointOk;
+}
+bool i2cWrite16(uint8_t, uint16_t, const uint8_t*, size_t) { return ackOk; }
+}
+
+static void checkControls() {
+  using namespace board;
+  assert(touch::read().down);
+  statusOk = false;
+  for (int i = 0; i < 120; ++i) {
+    testMs += 20;
+    assert(touch::read().canceled);
+  }
+  statusOk = true;
+  assert(touch::read().canceled);  // still held
+  auto release = [] {
+    report = 0x80;
+    TouchPoint t = touch::read();
+    assert(!t.down && !t.canceled);
+    report = 0x81;
+    assert(touch::read().down);
+  };
+  release();
+  pointOk = false;
+  assert(touch::read().canceled);
+  pointOk = true;
+  release();
+  ackOk = false;
+  assert(touch::read().canceled);
+  ackOk = true;
+  release();
+  report = 0;
+  testMs += 20;
+  assert(touch::read().down);
+  testMs += 250;
+  assert(touch::read().canceled);
+  release();
+
+  updateTiltAlarm(-33, 0, true, false, 800);
+  assert(pin);
+  cfg.buzzer = false;
+  updateTiltAlarm(-33, 0, true, false, 820);
+  assert(!pin);
+  cfg.buzzer = true;
+  updateTiltAlarm(0, 38, true, false, 840);
+  assert(pin);
+  updateTiltAlarm(0, 38, false, false, 860);
+  assert(!pin);
+}
+
 static void packet(int16_t y = 0) {
   static uint16_t seq = 0;
   uint8_t p[IMU_LINK_HDR + IMU_LINK_SAMPLE] = {IMU_LINK_VERSION, 1};
@@ -81,6 +138,7 @@ static void checkCalibration() {
 }
 
 int main() {
+  checkControls();
   checkStream();
   checkCalibration();
   puts("sensor tests passed");

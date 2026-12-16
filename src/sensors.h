@@ -11,9 +11,13 @@ struct ImuSample {
 struct TouchPoint {
   bool down;
   int16_t x, y;
+  bool canceled = false;  // discard the entire gesture, including any pending tap
 };
 
 namespace touch {
 bool begin();
 TouchPoint read();
 }
+
+// Called every control tick, including when the sensor is lost or sound is muted.
+void updateTiltAlarm(float roll, float pitch, bool sensorOk, bool leveling, uint32_t now);

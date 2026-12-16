@@ -14,7 +14,7 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Report the outcome over BLE. The iPhone must show an error on interruption,
   failed status reads or timeout, including when an older level reference exists.
   Keep the existing settings keys for older clients.
-- [ ] Cancel a pending touch gesture after I²C failures. A stale press must
+- [x] Cancel a pending touch gesture after I²C failures. A stale press must
   never become a tap, swipe, trip reset or calibration. Muting during a chirp must
   turn off the buzzer on the next control tick.
 - [ ] Clarify the calibration gesture and default CAN behavior in the quick start.

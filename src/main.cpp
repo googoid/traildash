@@ -161,7 +161,6 @@ static void sensorTask(void*) {
   uint32_t n = 0;
   float pkPitch = 0, pkRoll = 0;           // low-passed for peak capture
   uint32_t lastNavMs = millis();
-  bool alarm = false;
   uint32_t lastPrint = 0;
   TickType_t wake = xTaskGetTickCount();
   const uint32_t bootMs = millis();
@@ -224,7 +223,8 @@ static void sensorTask(void*) {
     if (++n % 5 == 0) {
       uint32_t now = millis();
       TouchPoint tp = touch::read();
-      float hp = touchPress.update(tp.down, tp.x, tp.y, now, true, true);
+      if (tp.canceled) touchPress = {};
+      float hp = tp.canceled ? 0 : touchPress.update(tp.down, tp.x, tp.y, now, true, true);
       float hb = btnPress.update(digitalRead(PIN_BOOT_BTN) == LOW, 0, 0, now, false, false);
       sh.holdProgress = fmaxf(hp, hb);
 
@@ -322,15 +322,7 @@ static void sensorTask(void*) {
       if (fresh && f.courseValid) sh.courseDeg = f.courseDeg;
       else if (!fresh) sh.courseDeg = -1;   // keep last heading while stopped, drop it when data stops
 
-      if (!sh.sensorOk) alarm = false;   // no alarm on stale angles
-      if (cfg.buzzer) {
-        float ar = fabsf(pkRoll), ap = fabsf(pkPitch);
-        if (!alarm && sh.sensorOk && (ar >= cfg.rollDangerDeg || ap >= cfg.pitchDangerDeg)) alarm = true;
-        if (alarm && ar < cfg.rollDangerDeg - 2 && ap < cfg.pitchDangerDeg - 2) alarm = false;
-        bool beep = alarm && !sh.leveling && (now % 800) < 70;
-        static bool beeping = false;
-        if (beep != beeping) { board::buzzer(beep); beeping = beep; }
-      }
+      updateTiltAlarm(pkRoll, pkPitch, sh.sensorOk, sh.leveling, now);
     }
 
     // serial debug: 2 Hz
