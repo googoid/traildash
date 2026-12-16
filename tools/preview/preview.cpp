@@ -8,11 +8,12 @@
 #include <string>
 #include <chrono>
 #include "ui.h"
+#include "strip_cache.h"
 
 static void writeBmp(const std::string& path, const uint16_t* fb) {
   const int W = 480, H = 480, rowBytes = W * 3;
   FILE* f = fopen(path.c_str(), "wb");
-  if (!f) return;
+  if (!f) { perror(path.c_str()); exit(1); }
   uint32_t fileSize = 54 + rowBytes * H;
   uint8_t hdr[54] = {'B', 'M'};
   auto put32 = [&](int off, uint32_t v) { memcpy(hdr + off, &v, 4); };
@@ -31,7 +32,8 @@ static void writeBmp(const std::string& path, const uint16_t* fb) {
       fwrite(px, 1, 3, f);
     }
   }
-  fclose(f);
+  bool failed = ferror(f);
+  if (fclose(f) != 0 || failed) { fprintf(stderr, "Could not write %s\n", path.c_str()); exit(1); }
 }
 
 int main(int argc, char** argv) {
@@ -70,6 +72,9 @@ int main(int argc, char** argv) {
     {"power_search",  mk(SCREEN_POWER, 0.f, 0.f)},
     {"power_levelonly", mk(SCREEN_POWER, 0.f, 0.f)},
     {"power_failed",  mk(SCREEN_POWER, 0.f, 0.f)},
+    {"power_unreadable", mk(SCREEN_POWER, 0.f, 0.f)},
+    {"testpattern", {}},
+    {"splash", {}},
   };
   {   // charging from the car while driving, 1 h 25 to full
     UiState& e = shots[21].s;
@@ -86,6 +91,9 @@ int main(int argc, char** argv) {
   shots[24].s.efState = 0;
   shots[25].s.efState = 0; shots[25].s.efSoc = 97; shots[25].s.efNote = "ecoflow_user not set";
   shots[26].s.efState = 4; shots[26].s.efSoc = 97; shots[26].s.efNote = "login: wrong ecoflow_user";
+  shots[27].s.efState = 4; shots[27].s.efNote = "no data from the unit";
+  shots[28].s.testPattern = true;
+  shots[29].s.splash1 = "TRAILDASH"; shots[29].s.splash2 = "starting";
   {   // both trips in the thousands
     UiState& e = shots[20].s;
     e.nav = NAV_OBD; e.speedKmh = 98; e.maxKmh = 164; e.tripKm = 1846.3f; e.tripBKm = 8752.9f; e.avgL100 = 15.8f;
@@ -129,22 +137,18 @@ int main(int argc, char** argv) {
 
   for (auto& sh : shots) {
     auto t0 = std::chrono::high_resolution_clock::now();
-    // render in 32-row strips like the device does
+    // Match the firmware's strip boundaries on every screen.
     ui::prepare(sh.s);
     const uint16_t* bg = ui::background(sh.s);
-    static uint16_t strip[480 * 32];
-    for (int y0 = 0; y0 < 480; y0 += 32) {
+    static uint16_t strip[480 * board::STRIP_ROWS];
+    for (int y0 = 0; y0 < 480; y0 += board::STRIP_ROWS) {
       if (bg) memcpy(strip, bg + y0 * 480, sizeof strip);
-      ui::renderStrip(strip, y0, 32, sh.s);
+      ui::renderStrip(strip, y0, board::STRIP_ROWS, sh.s);
       memcpy(fb + y0 * 480, strip, sizeof strip);
     }
     auto t1 = std::chrono::high_resolution_clock::now();
     printf("%-12s %.2f ms (host)\n", sh.name, std::chrono::duration<double, std::milli>(t1 - t0).count());
     writeBmp(std::string(outDir) + "/" + sh.name + ".bmp", fb);
   }
-  { UiState tp; tp.testPattern = true; ui::renderFull(fb, tp); writeBmp(std::string(outDir) + "/testpattern.bmp", fb); }
-  UiState sp; sp.splash1 = "TRAILDASH"; sp.splash2 = "starting";
-  ui::renderFull(fb, sp);
-  writeBmp(std::string(outDir) + "/splash.bmp", fb);
   return 0;
 }

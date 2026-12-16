@@ -84,9 +84,11 @@ its tests and the updated checklist. Explain why the change is needed.
 
 ## 5. Automate checks and improve usability
 
-- [ ] Run host tests, all three PlatformIO builds, unsigned iOS build and Swift tests
-  in CI. Render the complete preview set using 16-row strips, including the missing
-  power-unreadable case. Fail CAD checks on interference or invalid solids.
+- [x] Render all 30 previews using the firmware's 16-row strips, including the
+  unreadable power unit. Run `tools/preview/check.sh` to verify the set and,
+  on macOS, compare its pixels against the checked-in PNGs.
+- [ ] Run host tests, all three PlatformIO builds, unsigned iOS build, previews
+  and Swift tests in CI. Fail CAD checks on interference or invalid solids.
 - [ ] Update documentation for actual screen layouts, filter behavior, supported
   CAN modes and troubleshooting. Separate GPS source from CAN status on screen.
 - [ ] After the reliability work, prioritize first-run guidance, configurable screens,
