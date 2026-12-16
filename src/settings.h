@@ -8,6 +8,7 @@
 enum FuelType : uint8_t { FUEL_PETROL = 0, FUEL_LPG = 1 };
 
 #include "config.h"
+#include "pressure.h"
 
 struct Settings {
   float rollWarnDeg = ROLL_WARN_DEG;
@@ -24,6 +25,12 @@ struct Settings {
   bool canListen = CAN_LISTEN;         // listen-only CAN, bus traffic to can.txt, no OBD requests
   float speedCorrPct = SPEED_CORRECTION_PCT;   // car (OBD) speed x (1 + this / 100)
   uint8_t fuel = FUEL_DEFAULT;         // FuelType
+  float airLowPsi = AIR_LOW_PSI;       // AIR screen limits, air bag pressure
+  float airHighPsi = AIR_HIGH_PSI;
+  // air bag sensors: calibration, left and right (set in the phone app, see air.h)
+  float airZeroMv[2] = {pressure::ZERO_MV, pressure::ZERO_MV};
+  float airGain[2] = {1, 1};
+  bool airRatiometric = AIR_RATIOMETRIC;   // their output follows the supply voltage
   char ecoflowUser[24] = "";          // EcoFlow account user ID (encrypted Delta 2 firmware), digits
 };
 extern Settings cfg;

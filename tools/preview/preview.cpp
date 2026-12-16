@@ -75,6 +75,12 @@ int main(int argc, char** argv) {
     {"power_unreadable", mk(SCREEN_POWER, 0.f, 0.f)},
     {"testpattern", {}},
     {"splash", {}},
+    {"air",           mk(SCREEN_AIR, 0.f, 0.f)},
+    {"air_limits",    mk(SCREEN_AIR, 0.f, 0.f)},
+    {"air_near",      mk(SCREEN_AIR, 0.f, 0.f)},
+    {"air_fault",     mk(SCREEN_AIR, 0.f, 0.f)},
+    {"air_over",      mk(SCREEN_AIR, 0.f, 0.f)},
+    {"air_nosensor",  mk(SCREEN_AIR, 0.f, 0.f)},
   };
   {   // charging from the car while driving, 1 h 25 to full
     UiState& e = shots[21].s;
@@ -94,6 +100,15 @@ int main(int argc, char** argv) {
   shots[27].s.efState = 4; shots[27].s.efNote = "no data from the unit";
   shots[28].s.testPattern = true;
   shots[29].s.splash1 = "TRAILDASH"; shots[29].s.splash2 = "starting";
+  auto air = [&](int i, uint8_t l, float lp, uint8_t r, float rp) {
+    UiState& e = shots[i].s;
+    e.airCell[0] = l; e.airPsi[0] = lp; e.airCell[1] = r; e.airPsi[1] = rp;
+  };
+  air(30, AIRCELL_OK, 22, AIRCELL_OK, 24);
+  air(31, AIRCELL_OK, 3, AIRCELL_OK, 41);
+  air(32, AIRCELL_OK, 7, AIRCELL_OK, 33);
+  air(33, AIRCELL_WIRE, 0, AIRCELL_NO_SUPPLY, 0);
+  air(34, AIRCELL_OVER, 0, AIRCELL_OK, 100);
   {   // both trips in the thousands
     UiState& e = shots[20].s;
     e.nav = NAV_OBD; e.speedKmh = 98; e.maxKmh = 164; e.tripKm = 1846.3f; e.tripBKm = 8752.9f; e.avgL100 = 15.8f;

@@ -16,8 +16,12 @@ c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -DTRAILDASH_SD_MOUNT='"."' \
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
   src/settings.cpp src/sensors.cpp src/remote.cpp src/tilt.cpp tools/test/sensors_test.cpp -o .pio/test/sensors_test
 .pio/test/sensors_test
+c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
+  src/settings.cpp src/air.cpp tools/test/air_test.cpp -o .pio/test/air_test
+.pio/test/air_test
 if command -v swiftc >/dev/null; then
-  swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/DeviceConfig.swift tools/test/level_test.swift -o .pio/test/level_test
+  swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/DeviceConfig.swift \
+    ios/TrailDashLink/AirStatus.swift tools/test/level_test.swift -o .pio/test/level_test
   .pio/test/level_test
 else
   echo "Skipping iOS level tests (swiftc unavailable)"

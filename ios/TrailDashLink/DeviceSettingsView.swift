@@ -148,6 +148,18 @@ private struct SettingsForm: View {
                 SensorSection(forward: string(Key.remoteForward))
             }
 
+            if link.airSupported {
+                Section {
+                    NavigationLink {
+                        AirCalibrationView()
+                    } label: {
+                        Label("Calibrate Sensors", systemImage: "gauge.with.needle")
+                    }
+                } header: {
+                    Text("Air Bags")
+                }
+            }
+
             if config.has(Key.obdProbe) {
                 OBDSection(probe: bool(Key.obdProbe))
             }

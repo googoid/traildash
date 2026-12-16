@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1130" width="1600" height="1130" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect width="1600" height="1130" fill="#fbfcfd"/>
+<text x="60" y="56" font-size="32" fill="#1f2933" text-anchor="start" font-weight="700">Air bag pressure sensor wiring</text>
+<rect x="60" y="100" width="170" height="100" rx="14" fill="#eef1f4" stroke="#1f2933" stroke-width="2.5"/>
+<text x="145" y="143" font-size="22" fill="#1f2933" text-anchor="middle" font-weight="700">Car 12 V</text>
+<text x="145" y="170" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">ignition-switched</text>
+<polyline points="230,135 400,135" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="270" y="121" width="76" height="28" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<text x="308" y="108" font-size="18" fill="#1f2933" text-anchor="middle" font-weight="700">Fuse 1 A</text>
+<rect x="400" y="100" width="170" height="100" rx="14" fill="#e8f0fe" stroke="#1d5fbf" stroke-width="2.5"/>
+<text x="485" y="143" font-size="20" fill="#1f2933" text-anchor="middle" font-weight="700">Buck converter</text>
+<text x="485" y="170" font-size="18" fill="#1f2933" text-anchor="middle" font-weight="400">set to 5.0 V</text>
+<polyline points="145,200 145,217" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="125,217 165,217" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="132,225 158,225" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="139,233 151,233" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="485,200 485,217" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="465,217 505,217" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="472,225 498,225" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="479,233 491,233" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="570,135 900,135 900,310 980,310" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="620,135 620,275 40,275 40,860 470,860" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="620" cy="135" r="7" fill="#d92d20"/>
+<text x="640" y="262" font-size="20" fill="#d92d20" text-anchor="start" font-weight="700">5 V</text>
+<polygon points="735,113 735,157 775,135" fill="#1f2933"/>
+<polyline points="777,113 777,157" fill="none" stroke="#1f2933" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="755" y="96" font-size="18" fill="#1f2933" text-anchor="middle" font-weight="700">Schottky 1N5819</text>
+<text x="755" y="184" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">band towards the XIAO</text>
+<polyline points="40,405 110,405" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="40" cy="405" r="7" fill="#d92d20"/>
+<rect x="110" y="350" width="220" height="110" rx="14" fill="#fdf3d7" stroke="#a77b12" stroke-width="2.5"/>
+<text x="220" y="388" font-size="22" fill="#1f2933" text-anchor="middle" font-weight="700">Left bag</text>
+<text x="220" y="414" font-size="18" fill="#1f2933" text-anchor="middle" font-weight="400">pressure sensor</text>
+<text x="220" y="440" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">0–100 psi</text>
+<text x="102" y="393" font-size="16" fill="#d92d20" text-anchor="end" font-weight="400">supply</text>
+<polyline points="220,460 220,478" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="200,478 240,478" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="207,486 233,486" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="214,494 226,494" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="330,405 980,405" fill="none" stroke="#12805c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="400" y="391" font-size="17" fill="#12805c" text-anchor="middle" font-weight="400">signal</text>
+<text x="400" y="431" font-size="16" fill="#12805c" text-anchor="middle" font-weight="400">0.5–4.5 V</text>
+<polyline points="40,640 110,640" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="40" cy="640" r="7" fill="#d92d20"/>
+<rect x="110" y="585" width="220" height="110" rx="14" fill="#fdf3d7" stroke="#a77b12" stroke-width="2.5"/>
+<text x="220" y="623" font-size="22" fill="#1f2933" text-anchor="middle" font-weight="700">Right bag</text>
+<text x="220" y="649" font-size="18" fill="#1f2933" text-anchor="middle" font-weight="400">pressure sensor</text>
+<text x="220" y="675" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">0–100 psi</text>
+<text x="102" y="628" font-size="16" fill="#d92d20" text-anchor="end" font-weight="400">supply</text>
+<polyline points="220,695 220,713" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="200,713 240,713" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="207,721 233,721" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="214,729 226,729" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="330,640 980,640" fill="none" stroke="#12805c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="400" y="626" font-size="17" fill="#12805c" text-anchor="middle" font-weight="400">signal</text>
+<text x="400" y="666" font-size="16" fill="#12805c" text-anchor="middle" font-weight="400">0.5–4.5 V</text>
+<polyline points="470,860 980,860" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="470" y="391" width="90" height="28" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<text x="515" y="381" font-size="20" fill="#1f2933" text-anchor="middle" font-weight="700">10k</text>
+<circle cx="650" cy="405" r="7" fill="#12805c"/>
+<polyline points="650,405 650,435" fill="none" stroke="#12805c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="636" y="435" width="28" height="64" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<text x="676" y="474" font-size="20" fill="#1f2933" text-anchor="start" font-weight="700">10k</text>
+<polyline points="650,499 650,519" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="630,519 670,519" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="637,527 663,527" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="644,535 656,535" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="790" cy="405" r="7" fill="#12805c"/>
+<polyline points="790,405 790,457" fill="none" stroke="#12805c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="768,459 812,459" fill="none" stroke="#1f2933" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="768,473 812,473" fill="none" stroke="#1f2933" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="824" y="473" font-size="20" fill="#1f2933" text-anchor="start" font-weight="700">100 nF</text>
+<polyline points="790,475 790,519" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="770,519 810,519" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="777,527 803,527" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="784,535 796,535" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="470" y="626" width="90" height="28" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<text x="515" y="616" font-size="20" fill="#1f2933" text-anchor="middle" font-weight="700">10k</text>
+<circle cx="650" cy="640" r="7" fill="#12805c"/>
+<polyline points="650,640 650,670" fill="none" stroke="#12805c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="636" y="670" width="28" height="64" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<text x="676" y="709" font-size="20" fill="#1f2933" text-anchor="start" font-weight="700">10k</text>
+<polyline points="650,734 650,754" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="630,754 670,754" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="637,762 663,762" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="644,770 656,770" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="790" cy="640" r="7" fill="#12805c"/>
+<polyline points="790,640 790,692" fill="none" stroke="#12805c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="768,694 812,694" fill="none" stroke="#1f2933" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="768,708 812,708" fill="none" stroke="#1f2933" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="824" y="708" font-size="20" fill="#1f2933" text-anchor="start" font-weight="700">100 nF</text>
+<polyline points="790,710 790,754" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="770,754 810,754" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="777,762 803,762" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="784,770 796,770" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="470" y="846" width="90" height="28" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<text x="515" y="836" font-size="20" fill="#1f2933" text-anchor="middle" font-weight="700">10k</text>
+<circle cx="650" cy="860" r="7" fill="#d92d20"/>
+<polyline points="650,860 650,890" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="636" y="890" width="28" height="64" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<text x="676" y="929" font-size="20" fill="#1f2933" text-anchor="start" font-weight="700">10k</text>
+<polyline points="650,954 650,974" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="630,974 670,974" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="637,982 663,982" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="644,990 656,990" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="300" y="846" font-size="17" fill="#d92d20" text-anchor="middle" font-weight="400">supply check</text>
+<text x="890" y="391" font-size="17" fill="#12805c" text-anchor="middle" font-weight="400">max 2.25 V</text>
+<text x="890" y="626" font-size="17" fill="#12805c" text-anchor="middle" font-weight="400">max 2.25 V</text>
+<text x="890" y="846" font-size="17" fill="#d92d20" text-anchor="middle" font-weight="400">2.5 V</text>
+<rect x="980" y="250" width="260" height="690" rx="14" fill="#e9f7f0" stroke="#12805c" stroke-width="2.5"/>
+<text x="1125" y="570" font-size="30" fill="#1f2933" text-anchor="middle" font-weight="700">XIAO</text>
+<text x="1125" y="602" font-size="24" fill="#1f2933" text-anchor="middle" font-weight="700">ESP32-C6</text>
+<rect x="971" y="301" width="18" height="18" rx="4" fill="#fff" stroke="#d92d20" stroke-width="3.5"/>
+<text x="1003" y="317" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">5V</text>
+<rect x="971" y="396" width="18" height="18" rx="4" fill="#fff" stroke="#12805c" stroke-width="3.5"/>
+<text x="1003" y="412" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">D1</text>
+<rect x="971" y="631" width="18" height="18" rx="4" fill="#fff" stroke="#12805c" stroke-width="3.5"/>
+<text x="1003" y="647" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">D2</text>
+<rect x="971" y="851" width="18" height="18" rx="4" fill="#fff" stroke="#d92d20" stroke-width="3.5"/>
+<text x="1003" y="867" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">D0</text>
+<rect x="1101" y="931" width="18" height="18" rx="4" fill="#fff" stroke="#1f2933" stroke-width="3.5"/>
+<text x="1110" y="918" font-size="22" fill="#1f2933" text-anchor="middle" font-weight="700">GND</text>
+<polyline points="1110,950 1110,972" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1090,972 1130,972" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1097,980 1123,980" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1104,988 1116,988" fill="none" stroke="#1f2933" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 1278.8 562.0 A 32.2 32.2 0 0 1 1278.8 618.0" fill="none" stroke="#1d5fbf" stroke-width="5" stroke-linecap="round"/>
+<path d="M 1293.2 538.0 A 59.8 59.8 0 0 1 1293.2 642.0" fill="none" stroke="#1d5fbf" stroke-width="5" stroke-linecap="round"/>
+<path d="M 1307.6 514.0 A 87.4 87.4 0 0 1 1307.6 666.0" fill="none" stroke="#1d5fbf" stroke-width="5" stroke-linecap="round"/>
+<text x="1312" y="700" font-size="17" fill="#1d5fbf" text-anchor="middle" font-weight="700">Bluetooth LE</text>
+<circle cx="1472" cy="590" r="102" fill="#0b131b" stroke="#5b6875" stroke-width="7"/>
+<text x="1472" y="542" font-size="15" fill="#38D9F5" text-anchor="middle" font-weight="700">AIR BAGS</text>
+<text x="1432" y="574" font-size="13" fill="#9aa7b4" text-anchor="middle" font-weight="400">LEFT</text>
+<text x="1432" y="618" font-size="42" fill="#fff" text-anchor="middle" font-weight="700">22</text>
+<text x="1432" y="640" font-size="12" fill="#9aa7b4" text-anchor="middle" font-weight="400">PSI</text>
+<text x="1512" y="574" font-size="13" fill="#9aa7b4" text-anchor="middle" font-weight="400">RIGHT</text>
+<text x="1512" y="618" font-size="42" fill="#fff" text-anchor="middle" font-weight="700">24</text>
+<text x="1512" y="640" font-size="12" fill="#9aa7b4" text-anchor="middle" font-weight="400">PSI</text>
+<text x="1472" y="728" font-size="22" fill="#1f2933" text-anchor="middle" font-weight="700">TrailDash</text>
+<rect x="60" y="1018" width="1480" height="88" rx="12" fill="#fff4e5" stroke="#e09b2d" stroke-width="2"/>
+<text x="84" y="1053" font-size="20" fill="#1f2933" text-anchor="start" font-weight="700">Never connect a sensor signal straight to the XIAO. Set the converter to 5.0 V before connecting anything.</text>
+<text x="84" y="1085" font-size="20" fill="#1f2933" text-anchor="start" font-weight="400">All ground symbols are joined together. Sensor wire colors vary, so find supply, ground and signal with a multimeter first.</text>
+</svg>

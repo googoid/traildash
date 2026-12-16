@@ -306,7 +306,7 @@ void printFile(const char* name, size_t tail) {
 static constexpr char configPath[] = SDDIR "/config.txt";
 static constexpr char stagedPath[] = SDDIR "/tdcfg.tmp";
 static constexpr char previousPath[] = SDDIR "/tdcfg.old";
-static constexpr size_t configSize = 2048;
+static constexpr size_t configSize = 3072;
 
 // FAT rename cannot replace an existing file. Keep the last committed file
 // accessible until the fully synced replacement has its final name.

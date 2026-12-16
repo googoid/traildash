@@ -15,7 +15,7 @@
 //          sd_error=0|1 (config load or SD write failed since boot, read-only),
 //          then app settings in config.txt syntax
 //          (settings::formatCompact)
-//   write  only the app settings above (can_listen and ecoflow_user stay local),
+//   write  only the app settings above (can_listen, ecoflow_user and air_* stay local),
 //          e.g. "backlight=60\n", clamped like config.txt,
 //          applied at once and saved to config.txt (with an SD card). Read again to
 //          see the values in effect. "odo=<km>" sets the total distance (state file,
@@ -26,6 +26,11 @@
 // Actions: write one byte. The device confirms with a toast on its screen.
 #define CTRL_CHAR_UUID   "CA5380E5-BE5F-4B00-8875-DB58900DAEAC"
 enum : uint8_t { CMD_NONE = 0, CMD_SET_LEVEL = 1, CMD_RESET_PEAKS = 2, CMD_RESET_TRIP = 3, CMD_RESET_TRIP_B = 4 };
+
+// Air bag sensors: live values and calibration. Text, see air.h (air::formatStatus, phoneCommand).
+//   read   "key=value" lines; "result" is what the last write did
+//   write  "zero=left" | "gauge=left:30.5" | "reset=left" (or right). The display shows a toast too.
+#define AIR_CAL_CHAR_UUID "BD029371-53E2-4204-A044-DA9E16BE82E3"
 
 // Packet v1, little-endian, 10 bytes:
 //   u8  version (=1)

@@ -24,6 +24,8 @@ OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired
   correction to enter.
 - **Power station** — charge level, charging and output power and time to full / empty of an
   EcoFlow Delta 2, read directly over Bluetooth (no cloud, works without internet).
+- **Air bag pressure** — left and right helper spring bags (Air Lift and similar), measured by a second
+  XIAO ESP32-C6 with two pressure sensors, over BLE.
 - **Drive logs and settings on microSD**; settings also editable live from the iPhone app.
 - **Smooth UI** — custom antialiased vector renderer, DMA-composited frames; a PC
   preview tool renders every screen without hardware.
@@ -38,9 +40,10 @@ OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired
 | Seeed Studio XIAO ESP32-C6 + MPU-6050 or MPU-6500 (GY-521 board) | remote tilt sensor, 4 wires |
 | SN65HVD230 CAN transceiver board + OBD-II male plug/cable, 1 kΩ and 10 kΩ resistor | optional: car speed, rpm, gear, engine data ([wiring](#obd-wiring-sn65hvd230)) |
 | EcoFlow Delta 2 | optional: power screen |
+| Seeed Studio XIAO ESP32-C6 + two 0–100 psi, 0.5–4.5 V pressure sensors | optional: air bag screen ([wiring](#air-bag-pressure-air)) |
 | iPhone | optional: GPS speed, live settings (`ios/`, SwiftUI) |
 | microSD card (FAT32) | optional: settings, trips, drive logs |
-| 3D printer, PETG or ASA | optional: `enclosure/` |
+| 3D printer, PETG or ASA (and TPU for the seals of the air pressure box) | optional: `enclosure/` |
 
 ## Quick start
 
@@ -63,7 +66,7 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 
 | Action | Effect |
 |---|---|
-| Tap | Next screen: speed → engine → inclinometer → peaks → speed check → power. The screen shown is remembered across power-ups (SD card). |
+| Tap | Next screen: speed → engine → inclinometer → peaks → speed check → power → air bags. The screen shown is remembered across power-ups (SD card). |
 | Swipe left / right | Next / previous screen |
 | Hold 2 s on the inclinometer, peaks or power screen | **Set level** — park on flat ground first. Without an SD card the screen blinks briefly while saving. |
 | Hold 2 s on the speed screen | Reset max speed and trip (A) |
@@ -223,6 +226,80 @@ cd remote && pio run -t upload
 - Raw samples (250 Hz, sent 10 per packet) go through the tilt filter on the display.
   Protocol: `shared/imu_link.h`. Serial `i` on the display prints link statistics.
 
+## Air bag pressure (`air/`)
+
+The last screen shows the pressure in the left and right air bags: red outside the limits
+(`air_low` / `air_high` in `config.txt`, 5 and 35 psi by default), amber within 3 psi of them. There is no
+alarm. Both values are in the drive log. A second **XIAO ESP32-C6** reads two sensors
+(1/8 NPT, 0–100 psi, 5 V supply, 0.5–4.5 V output) and sends them over Bluetooth LE.
+
+![Wiring: 12 V through a fuse and a 5 V converter; each sensor signal through a 10k/10k divider to D1 (left) and D2 (right), the 5 V supply through another to D0](docs/air-wiring.png)
+
+- **Never connect a sensor output straight to the XIAO**: 4.5 V damages its 3.3 V pins.
+- Set the converter to 5.0 V before connecting anything. The diode keeps USB from powering the
+  converter and sensors, so on USB alone the screen shows **NO SUPPLY**.
+- Wire colors differ between sellers. Find supply, ground and signal with a multimeter first: the
+  signal is about 0.5 V with the sensor open to the air. By default TrailDash expects an output that
+  follows the supply (20 % more at 6 V than at 5 V; test that without the XIAO connected). If yours stays
+  the same, set `air_ratiometric = 0` in `config.txt`.
+- Put one tee in each bag's line, between the bag and any valve linking the two sides. Let the air
+  out first, and check every joint with soapy water afterwards.
+
+```sh
+cd air && pio run -t upload
+```
+
+The XIAO only sends voltages. TrailDash works out the pressures and keeps the calibration in `config.txt`,
+so it needs an SD card, and the XIAO never has to be reflashed or opened for it.
+
+**Calibrate in the iPhone app**: *Device Settings → Calibrate Sensors*, with the ignition on. Tap a side, then:
+
+1. **Zero:** let all the air out of that bag, leave its valve open and tap *Set to Zero*. Refused if the sensor
+   reads more than 4 psi above or 6 psi below its nominal zero.
+2. **Gauge:** inflate the bag to about 30 psi, measure it with a gauge you trust, type that value (10–100 psi)
+   and tap *Match to Gauge*. Refused if the sensor is more than 15 % off.
+
+Close the valve linking the two bags first, or do both sides with it open. Both steps wait for a steady reading.
+*Reset* brings back the nominal values. If the page is missing after a firmware update, turn the phone's
+Bluetooth off and on.
+
+Status: **NO SENSOR** = no Bluetooth link or no data for 3 s, **CHECK WIRE** = the signal is outside
+what the sensor can produce, **NO SUPPLY** = the sensors have less than 4.6 V, **OVER RANGE** = above
+100 psi. LED as on the remote IMU; the XIAO's own serial output shows the raw voltages. Protocol: `shared/air_link.h`. Serial `a` on the display
+prints link and sensor values.
+
+### Outdoor box (`enclosure/air_box.py`)
+
+![Exploded view: base, TPU gasket, lid, TPU cable bushings, the clamp plate and eight screws](enclosure/renders/air_box_exploded.png)
+
+Holds the XIAO (wires soldered directly, no pin headers), an MP1584 mini buck converter (22 × 17 mm) and
+a 30 × 20 mm piece of perfboard for the other parts. 86 × 79 × 23 mm with the mounting ears.
+
+| Print | Material | Settings |
+|---|---|---|
+| `air_box_base`, `air_box_lid`, `air_box_clamp` | ASA or PETG | 0.2 mm layers, 5+ walls, 6+ top and bottom layers, no supports |
+| `air_box_gasket`, `air_box_bushings` | TPU | 0.1–0.15 mm layers, 100 % infill, slow |
+
+Screws: 8× M3×12 with M3 nuts, stainless; 6 for the lid, 2 for the clamp.
+
+1. The **L** and **R** ports take the 4 mm sensor cables (supply, ground and signal in each). The **12V GND**
+   port takes two separate wires, 2.5 mm thick over the insulation, through the bushing with two holes. The
+   spare one-hole bushing is for a 12 V feed in one round 4 mm cable. Other sizes: `CABLE` and `FEED`.
+   Inside, join all grounds: 12 V ground, converter IN− and OUT−, both sensors, XIAO GND, resistors, capacitors.
+2. Put the clamp plate, then a bushing, on each cable. Feed the cables in, and only then solder. Tighten a zip
+   tie around each cable just inside the wall, so it can't be pulled out.
+3. Set the converter to 5.0 V, press it into its clips with the IN end towards the cables. Drop the XIAO and
+   the perfboard into their corners; the lid holds them. Leave a few cm of slack in the XIAO's wires.
+4. Slide two nuts into the slots in the bottom and tighten the clamp evenly until the bushings grip the cables; a small gap under it is normal.
+5. Slide six nuts into the slots in the sides, put a little silicone grease on the gasket and tighten the
+   lid crosswise until it touches the rim.
+6. **Test it before the electronics go in:** short pieces of cable in the bushings, a dry paper towel inside,
+   30 minutes under water. The nut slots fill with water; they don't lead inside.
+
+There is no USB opening. To flash the XIAO, take the lid off and lift the XIAO out. Mount the box with
+the cables leaving downwards, so water runs off them. Coat the boards with conformal coating (not the
+USB connector) and add a small silica gel bag: a warm box that gets splashed sucks in moist air.
+
 ## OBD wiring (SN65HVD230)
 
 The display talks to the car's engine computer itself, through the ESP32-S3's built-in CAN
@@ -277,15 +354,15 @@ the 2005 4Runner). Older K-line / J1850 cars don't work this way.
 `src/config.h` holds the defaults (and filter tuning). With a microSD card (FAT32) in the display,
 the user settings are in `/incl/config.txt` — written with the defaults on first start; edit it on a
 computer and restart. Use `1` or `true` for enabled and `0` or `false` for disabled.
-An invalid `can_listen` value selects listen-only mode. The CAN mode and EcoFlow
-account ID are local settings and cannot be changed from the phone. The card also stores:
+An invalid `can_listen` value selects listen-only mode. The CAN mode, air bag
+limits and EcoFlow account ID are local settings and cannot be changed from the phone. The card also stores:
 
 | File | Content |
 |---|---|
-| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off |
+| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off, air bag pressure limits and sensor calibration |
 | `/incl/rlevel_a.txt`, `rlevel_b.txt` | level reference (of the remote IMU) |
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
-| `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B |
+| `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B, air bag pressures |
 | `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
 | `/incl/can.txt` | CAN listen-only log (`can_listen = 1`): every changed frame of the car's bus, `seconds ID len data`; renamed to `can.txt.old` above 64 MB |
 | `/incl/probe.txt` | OBD probe (`obd_probe = 1`, Toyota only): the gear / selector data blocks (21DA, 21E6, 21D9), each reply logged when it changes (also printed to serial), with speed / rpm / throttle / gear / selector |
@@ -298,7 +375,7 @@ nothing else is kept. A level reference already in flash is copied to a new card
 Without a card reader, over USB serial: `s` lists the files, `o` prints the end of `obd.txt`,
 `b` the end of `probe.txt` (`b500` = its last 500 KB),
 `c21` prints drive log 21, `v` prints the current screen, trips, fuel and comparison totals.
-`t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `u<digits>` sets `ecoflow_user`.
+`t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `a` the air bag sensors, `u<digits>` sets `ecoflow_user`.
 
 ## How it works
 
@@ -357,7 +434,8 @@ uv venv --no-project --python 3.11 .venv
 uv pip sync --python .venv requirements.txt
 ```
 
-Then `.venv/bin/python enclosure_open.py` and `.venv/bin/python cluster_insert.py` rebuild the STEP/STL files.
+Then `.venv/bin/python enclosure_open.py`, `.venv/bin/python cluster_insert.py` and
+`.venv/bin/python air_box.py` rebuild the STEP/STL files.
 To add a package, put it in `requirements.in`, run
 `uv pip compile --python-version 3.11 requirements.in -o requirements.txt` and sync again.
 

@@ -1,4 +1,5 @@
 #include "ble.h"
+#include "air.h"
 #include "config.h"
 #include "remote.h"
 #include "settings.h"
@@ -11,13 +12,14 @@
 // the remote IMU finds TrailDash by the advertised NAV service
 static constexpr bool streq(const char* a, const char* b) { return *a == *b && (!*a || streq(a + 1, b + 1)); }
 static_assert(streq(NAV_SERVICE_UUID, IMU_LINK_ADV_UUID), "shared/imu_link.h must advertise-match NAV_SERVICE_UUID");
+static_assert(streq(NAV_SERVICE_UUID, AIR_LINK_ADV_UUID), "shared/air_link.h must advertise-match NAV_SERVICE_UUID");
 
 namespace blelink {
 
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static NavFix fix;
-static volatile int nConnected = 0;   // phone + remote IMU
-static constexpr int MAX_PERIPHERAL_LINKS = 2;   // see CONFIG_BT_NIMBLE_MAX_CONNECTIONS (+1 for the EcoFlow)
+static volatile int nConnected = 0;   // phone + remote IMU + air pressure
+static constexpr int MAX_PERIPHERAL_LINKS = 3;   // see CONFIG_BT_NIMBLE_MAX_CONNECTIONS (+1 for the EcoFlow)
 
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
@@ -28,11 +30,12 @@ class ServerCb : public NimBLEServerCallbacks {
     // (the remote IMU asks for a shorter one once it identifies itself, see ImuCb)
     s->updateConnParams(info.getConnHandle(), 24, 40, 0, 400);
     Serial.printf("[ble] connected (%d)\n", nConnected);
-    // keep advertising so the other one (phone / remote IMU) can still connect
+    // keep advertising so the others (phone / remote IMU / air pressure) can still connect
     if (nConnected < MAX_PERIPHERAL_LINKS) NimBLEDevice::startAdvertising();
   }
   void onDisconnect(NimBLEServer* s, NimBLEConnInfo& info, int reason) override {
     remote::onDisconnect(info.getConnHandle());
+    air::onDisconnect(info.getConnHandle());
     nConnected = s->getConnectedCount();
     Serial.printf("[ble] disconnected, reason %d (%d left)\n", reason, nConnected);
   }
@@ -116,6 +119,22 @@ class CfgCb : public NimBLECharacteristicCallbacks {
   }
 };
 
+// Air bag calibration for the phone app (see ble.h). Runs in the NimBLE host task, like CfgCb.
+class AirCalCb : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    if (!cfgBuffer()) return;
+    c->setValue((const uint8_t*)cfgBuf, air::formatStatus(cfgBuf, CFG_MAX_LEN));
+  }
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    NimBLEAttValue v = c->getValue();
+    char text[32];
+    if (!v.size() || v.size() >= sizeof text || memchr(v.data(), 0, v.size())) return;
+    memcpy(text, v.data(), v.size());
+    text[v.size()] = 0;
+    air::phoneCommand(text);
+  }
+};
+
 class CtrlCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
     NimBLEAttValue v = c->getValue();
@@ -156,6 +175,18 @@ class ImuCb : public NimBLECharacteristicCallbacks {
   }
 };
 
+// Air bag pressure (shared/air_link.h): one small packet twice a second.
+class AirCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    const uint16_t h = info.getConnHandle();
+    const bool known = air::isAirConn(h);
+    NimBLEAttValue v = c->getValue();
+    air::onPacket(v.data(), v.size(), h);
+    if (!known && air::isAirConn(h))   // 100-200 ms interval: leave the radio to the IMU
+      NimBLEDevice::getServer()->updateConnParams(h, 80, 160, 0, 400);
+  }
+};
+
 bool begin() {
   remote::begin();
   if (!NimBLEDevice::init(BLE_DEVICE_NAME)) return false;
@@ -171,10 +202,17 @@ bool begin() {
       ->setCallbacks(new CfgCb());
   svc->createCharacteristic(CTRL_CHAR_UUID, NIMBLE_PROPERTY::WRITE, 1)->setCallbacks(new CtrlCb());
 
+  svc->createCharacteristic(AIR_CAL_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, CFG_MAX_LEN)
+      ->setCallbacks(new AirCalCb());
+
   NimBLEService* imuSvc = srv->createService(IMU_SERVICE_UUID);
   NimBLECharacteristic* imuCh = imuSvc->createCharacteristic(
       IMU_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR, IMU_LINK_HDR + IMU_LINK_MAX_SAMPLES * IMU_LINK_SAMPLE);
   imuCh->setCallbacks(new ImuCb());
+
+  srv->createService(AIR_SERVICE_UUID)
+      ->createCharacteristic(AIR_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR, AIR_LINK_SIZE)
+      ->setCallbacks(new AirCb());
 
   // 128-bit UUID in the advertisement (iOS can only scan by service UUID in the
   // background); the name doesn't fit next to it, so it goes in the scan response.
@@ -191,7 +229,7 @@ bool begin() {
   return ok;
 }
 
-bool connected() { return nConnected - (remote::connected() ? 1 : 0) > 0; }
+bool connected() { return nConnected - (remote::connected() ? 1 : 0) - (air::connected() ? 1 : 0) > 0; }
 
 NavFix latest() {
   portENTER_CRITICAL(&mux);

@@ -70,6 +70,16 @@
 #define REMOTE_FORWARD       "+x"    // remote sensor axis pointing (roughly) forward: +x -x +y -y +z -z
 #define REMOTE_STALE_MS      500     // no samples this long -> "NO SENSOR"
 
+// Air bag pressure (air/: XIAO ESP32-C6 + two 0-100 psi sensors)
+#define AIR_LOW_PSI          5       // AIR screen: red below / above these limits (config.txt: air_low, air_high)
+#define AIR_HIGH_PSI         35
+#define AIR_NEAR_PSI         3       // amber this close to a limit
+// 1 = the sensor output is a fraction of its supply, so readings are scaled to a 5 V supply.
+// UNDECIDED: open to the air, the first sensor gave 0.321 V at 5 V and 0.385 V at 6 V (follows the
+// supply), the second 0.418 V and 0.428 V (nearly fixed). See docs/air-pressure-plan.md.
+#define AIR_RATIOMETRIC      true    // config.txt: air_ratiometric
+#define AIR_STALE_MS         3000    // no packet this long -> "NO SENSOR"
+
 // Tilt filter. Accelerating/braking is taken out of the pitch using the car's speed (OBD, else GPS).
 #define TILT_GYRO_CARRY      1       // 1 = gyro turns the reading instantly, accel keeps it true (recommended)
                                      // 0 = accel only; gyro just tells the filter when to follow faster

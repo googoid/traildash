@@ -811,6 +811,52 @@ static void renderPower(const UiState& s) {
   }
 }
 
+// Air bag pressures, left and right.
+static void airCell(float cx, const char* label, uint8_t state, float psi) {
+  const float low = frameSettings.airLowPsi, high = frameSettings.airHighPsi;
+  const bool ok = state == AIRCELL_OK;
+  const char* note = "IN RANGE";
+  uint32_t c = GREEN;
+  if (ok) {
+    if (psi < low)                        { c = RED; note = "TOO LOW"; }
+    else if (psi > high)                  { c = RED; note = "TOO HIGH"; }
+    else if (psi <= low + AIR_NEAR_PSI)   { c = AMBER; note = "LOW"; }
+    else if (psi >= high - AIR_NEAR_PSI)  { c = AMBER; note = "HIGH"; }
+  } else {
+    c = state == AIRCELL_OVER ? RED : AMBER;
+    note = state == AIRCELL_WIRE ? "CHECK WIRE" : state == AIRCELL_NO_SUPPLY ? "NO SUPPLY"
+         : state == AIRCELL_OVER ? "OVER RANGE" : "NO SENSOR";
+  }
+  char b[8] = "--";
+  if (ok) snprintf(b, sizeof b, "%d", (int)lroundf(psi));
+  gfx.text(font_small, label, cx, 158, DIM, 0);
+  gfx.text(font_huge, b, cx, 250, !ok ? FAINT : c == GREEN ? TXT : c, 0);
+  gfx.text(font_tiny, "PSI", cx, 274, DIM, 0);
+
+  // bar from 0 to a little above the high limit, with a tick at each limit
+  constexpr float W = 136, Y = 296;
+  const float x0 = cx - W / 2, full = high * 1.25f;
+  gfx.roundRect(x0, Y, W, 10, 5, Paint(0x1E2935));
+  const float w = W * clampf(psi / full, 0, 1);
+  if (ok && w > 1) gfx.roundRect(x0, Y, fmaxf(w, 10), 10, 5, Paint(c));
+  for (float limit : {low, high}) {
+    const float x = x0 + W * clampf(limit / full, 0, 1);
+    gfx.line(x, Y - 5, x, Y + 15, 1.6f, Paint(TICK));
+  }
+  gfx.text(font_small, note, cx, 340, c, 0);
+}
+
+static void renderAir(const UiState& s) {
+  gfx.text(font_small, "AIR BAGS", CX, 92, ACCENT, 0);
+  gfx.line(190, 104, 290, 104, 1.2f, Paint(ACCENT, 0.35f));
+  gfx.line(CX, 146, CX, 346, 1.2f, Paint(FAINT));
+  airCell(CX - 92, "LEFT", s.airCell[0], s.airPsi[0]);
+  airCell(CX + 92, "RIGHT", s.airCell[1], s.airPsi[1]);
+  char b[32];
+  snprintf(b, sizeof b, "LIMITS %g - %g PSI", frameSettings.airLowPsi, frameSettings.airHighPsi);
+  gfx.text(font_tiny, b, CX, 396, DIM, 0);
+}
+
 // Display diagnostics: single-pixel lines, per-channel ramps, AA shapes.
 static void renderTestPattern() {
   gfx.rect(0, 0, 480, 480, Paint(0x000000));
@@ -928,6 +974,7 @@ const uint16_t* background(const UiState& s) {
     case SCREEN_DUAL:   return d ? bgDualD : bgDual;
     case SCREEN_PEAKS:
     case SCREEN_COMPARE:
+    case SCREEN_AIR:
     case SCREEN_POWER:   return d ? bgPlainD : bgPlain;
     case SCREEN_SPEED:  return d ? bgSpeedD : bgSpeed;
     case SCREEN_ENGINE: return d ? bgEngineD : bgEngine;
@@ -951,6 +998,7 @@ void prepare(const UiState& s) {
       case SCREEN_ENGINE:  renderEngine(s); break;
       case SCREEN_COMPARE: renderCompare(s); break;
       case SCREEN_POWER:   renderPower(s); break;
+      case SCREEN_AIR:     renderAir(s); break;
       default: break;
     }
     overlays(s);

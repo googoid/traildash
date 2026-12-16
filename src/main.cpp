@@ -1,15 +1,16 @@
 // TrailDash car dash display for the Waveshare ESP32-S3-Touch-LCD-2.8C
 //
-//  Tap            next screen   (speed -> engine -> inclinometer -> peaks -> speed check -> power)
+//  Tap            next screen   (speed -> engine -> inclinometer -> peaks -> speed check -> power -> air)
 //  Hold 2 s       set level (park on flat ground first; stored in flash, screen blinks)
 //                 on the speed screen: reset max speed + trip A instead,
-//                 on the engine screen: reset trip B + its average fuel use
+//                 on the engine screen: reset trip B + its average fuel use,
+//                 on the air screen: nothing
 //  Double-tap     reset peak values
 //  BOOT button    short = next screen, long = same as hold
 //
 // Core 1: sensor task (remote IMU samples, tilt filter, touch, gestures, buzzer)
 // Core 0: render task (UI into PSRAM double buffer), NimBLE host (GPS from the iPhone,
-//         samples from the remote IMU)
+//         samples from the remote IMU, air bag pressures)
 //
 // Tilt comes only from the remote IMU (remote/, over BLE). Without it the gauge shows
 // "NO SENSOR"; angles, peaks and the alarm wait until it is back.
@@ -24,6 +25,7 @@
 #include "ble.h"
 #include "obd.h"
 #include "ecoflow.h"
+#include "air.h"
 #include "remote.h"
 #include "settings.h"
 #include "storage.h"
@@ -115,7 +117,7 @@ struct PressTracker {
     }
     if (isDown && down && !swiping) {
       uint32_t held = now - t0;
-      if (held > 350 && !longFired) {
+      if (held > 350 && !longFired && sh.screen != SCREEN_AIR) {   // nothing to reset there
         progress = (float)(held - 350) / (LONG_PRESS_MS - 350);
         if (progress >= 1.f) {
           longFired = true; pendingTapAt = 0; progress = 0;
@@ -229,6 +231,7 @@ static void sensorTask(void*) {
       float hp = tp.canceled ? 0 : touchPress.update(tp.down, tp.x, tp.y, now, true, true);
       float hb = btnPress.update(digitalRead(PIN_BOOT_BTN) == LOW, 0, 0, now, false, false);
       sh.holdProgress = fmaxf(hp, hb);
+      if (const char* note = air::takeNotice()) showToast(note);   // calibrated in the app
 
       // phone app (settings screen): actions, and the status it shows
       switch (blelink::takeCommand()) {
@@ -360,6 +363,13 @@ static void sensorTask(void*) {
                       "compared %.2f km, odometer %.1f km, SD %s\n", sh.screen, sh.tripKm, sh.maxKmh, sh.tripBKm, sh.fuelL,
                       sh.fuelKm, sh.cmpGpsKm, (double)sh.odoKm,
                       !storage::mounted() ? "absent" : storage::hadError() ? "error since boot" : "mounted");
+      else if (c == 'a') {
+        const air::Data d = air::latest();
+        Serial.printf("[air] %s%s, %lu packets, %lu lost, supply %u mV; left %.1f psi (status %u, %.0f mV), "
+                      "right %.1f psi (status %u, %.0f mV)\n", air::connected() ? "connected" : "not connected",
+                      d.live ? " (live)" : "", (unsigned long)d.packets, (unsigned long)d.lost, d.supplyMv,
+                      d.psi[0], d.status[0], d.mv[0], d.psi[1], d.status[1], d.mv[1]);
+      }
       else if (c == 'e') ecoflow::printStatus();
       else if (c == 'u') {   // "u<digits>": EcoFlow account user ID (saved to config.txt like a phone app change)
         char line[48] = "ecoflow_user=";
@@ -508,6 +518,18 @@ static void renderTask(void*) {
       const bool charging = pd && live.inW > 0 && live.inW >= live.outW;
       st.efMinutes = !ems ? -1 : charging ? live.minToFull : live.minToEmpty;
     }
+    {   // air bags
+      const air::Data d = air::latest();
+      for (int i = 0; i < AIR_LINK_CHANNELS; i++) {
+        const uint8_t cell = !d.live ? AIRCELL_NO_SENSOR
+                           : d.status[i] == AIR_OK ? AIRCELL_OK
+                           : d.status[i] == AIR_WIRE ? AIRCELL_WIRE
+                           : d.status[i] == AIR_OVER ? AIRCELL_OVER : AIRCELL_NO_SUPPLY;
+        if (cell == AIRCELL_OK)   // no hysteresis from a value that was not shown
+          st.airPsi[i] = st.airCell[i] == AIRCELL_OK ? holdDeg(st.airPsi[i], d.psi[i]) : roundf(d.psi[i]);
+        st.airCell[i] = cell;
+      }
+    }
     // heading: ease along the shortest way round, so the compass ring turns smoothly
     if (sh.courseDeg < 0) st.courseDeg = -1;
     else if (st.courseDeg < 0) st.courseDeg = sh.courseDeg;
@@ -605,7 +627,7 @@ static void storageTask(void*) {
     if (!logRequested) { stopLog(false); return; }
     uint32_t next = saved.logNo + 1;
     logOn = storage::logOpen(next,
-                     "t_s,pitch,roll,speed_kmh,speed_src,course,rpm,coolant_c,intake_c,load_pct,throttle_pct,obd_volts,maf_gs,fuel_lph,gear,selector,trip_a_km,trip_b_km\n");
+                     "t_s,pitch,roll,speed_kmh,speed_src,course,rpm,coolant_c,intake_c,load_pct,throttle_pct,obd_volts,maf_gs,fuel_lph,gear,selector,trip_a_km,trip_b_km,air_left_psi,air_right_psi\n");
     if (!logOn) { showToast("LOG OPEN FAILED"); return; }
     saved.logNo = next;
     stateSaver.request();
@@ -637,7 +659,7 @@ static void storageTask(void*) {
       lastLog = now;
       obd::Data o = obd::latest();
       bool live = o.state == obd::OBD_LIVE;
-      char spd[8], crs[8], rpm[8], cool[8], intk[8], load[8], thr[8], volt[8], maf[8], fuel[8], gear[4], line[224];
+      char spd[8], crs[8], rpm[8], cool[8], intk[8], load[8], thr[8], volt[8], maf[8], fuel[8], gear[4], airL[8], airR[8], line[256];
       fmtOpt(spd, sizeof spd, sh.speedKmh >= 0, "%.0f", sh.speedKmh);
       fmtOpt(crs, sizeof crs, sh.courseDeg >= 0, "%.0f", sh.courseDeg);
       fmtOpt(rpm, sizeof rpm, live && obd::fresh(o.rpmMs), "%.0f", o.rpm);
@@ -649,14 +671,17 @@ static void storageTask(void*) {
       fmtOpt(maf, sizeof maf, live && obd::fresh(o.mafMs), "%.2f", o.mafGs);
       fmtOpt(fuel, sizeof fuel, sh.fuelLph > -900, "%.2f", sh.fuelLph);
       fmtOpt(gear, sizeof gear, sh.gear > 0, "%.0f", sh.gear);
+      const air::Data ad = air::latest();   // empty without a valid reading
+      fmtOpt(airL, sizeof airL, ad.ok(0), "%.1f", ad.psi[0]);
+      fmtOpt(airR, sizeof airR, ad.ok(1), "%.1f", ad.psi[1]);
       const char sel[2] = {sh.selector, 0};
       const char* src = sh.nav == NAV_OBD ? "obd" : sh.nav == NAV_LIVE ? "gps" : "";
       char pit[8], rol[8];   // empty while there is no sensor
       fmtOpt(pit, sizeof pit, sh.sensorOk, "%.1f", sh.pitch);
       fmtOpt(rol, sizeof rol, sh.sensorOk, "%.1f", sh.roll);
-      snprintf(line, sizeof line, "%.1f,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%.3f,%.3f\n", now * 1e-3f, pit,
+      snprintf(line, sizeof line, "%.1f,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%.3f,%.3f,%s,%s\n", now * 1e-3f, pit,
                rol, spd, src, crs, rpm, cool, intk, load, thr, volt, maf, fuel, gear, sel, (double)sh.tripKm,
-               (double)sh.tripBKm);
+               (double)sh.tripBKm, airL, airR);
       if (!storage::logWrite(line)) stopLog(true);
     }
     if (logOn && now - lastSync >= LOG_SYNC_S * 1000) {

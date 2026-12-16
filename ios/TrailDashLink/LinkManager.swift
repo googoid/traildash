@@ -55,6 +55,10 @@ final class LinkManager: NSObject, ObservableObject {
     @Published private(set) var config = DeviceConfig()
     @Published private(set) var configSaving = false
     @Published var configError: String?
+    /// Air bag sensors: the firmware has them, and their state as last read (only while the
+    /// calibration page asks for it).
+    @Published private(set) var airSupported = false
+    @Published private(set) var airStatus: AirStatus?
     @Published var enabled: Bool {
         didSet {
             UserDefaults.standard.set(enabled, forKey: Keys.enabled)
@@ -82,6 +86,7 @@ final class LinkManager: NSObject, ObservableObject {
     private var navChar: CBCharacteristic?
     private var configChar: CBCharacteristic?
     private var controlChar: CBCharacteristic?
+    private var airChar: CBCharacteristic?
 
     private var pendingConfig: [String: String] = [:]   // changed locally, not written yet
     private var writingConfig: [String: String]?        // the write in flight
@@ -89,6 +94,7 @@ final class LinkManager: NSObject, ObservableObject {
     private var readWaiters: [UUID: CheckedContinuation<DeviceConfig?, Never>] = [:]
     private var commandWaiter: CheckedContinuation<Void, Error>?
     private var commandID = UUID()
+    private var airWaiters: [UUID: CheckedContinuation<AirStatus?, Never>] = [:]
 
     private var savedPeripheralID: UUID? {
         get { UserDefaults.standard.string(forKey: Keys.peripheral).flatMap(UUID.init) }
@@ -258,8 +264,45 @@ final class LinkManager: NSObject, ObservableObject {
     /// Run an action on the device; returns once the device has accepted it.
     @MainActor
     func perform(_ command: DeviceCommand) async throws {
+        try await write(Data([command.rawValue]), to: controlChar)
+    }
+
+    /// Calibrate an air bag sensor. Throws unless the device says it was done.
+    @MainActor
+    func perform(_ command: AirCommand) async throws {
+        try await write(command.data, to: airChar)
+        try command.confirm(await reloadAir())
+    }
+
+    /// Fresh sensor values, nil if the read failed.
+    @MainActor
+    @discardableResult
+    func reloadAir() async -> AirStatus? {
+        #if DEBUG
+        if demo { return airStatus }
+        #endif
+        guard let p = peripheral, let c = airChar, p.state == .connected else { return nil }
+        return await withCheckedContinuation { cont in
+            let id = UUID()
+            airWaiters[id] = cont
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.airWaiters.removeValue(forKey: id)?.resume(returning: nil)
+            }
+            p.readValue(for: c)
+        }
+    }
+
+    private func finishAirReads(_ result: AirStatus?) {
+        let waiters = airWaiters
+        airWaiters.removeAll()
+        for waiter in waiters.values { waiter.resume(returning: result) }
+    }
+
+    /// One acknowledged write at a time (control and air bag characteristics).
+    @MainActor
+    private func write(_ data: Data, to characteristic: CBCharacteristic?) async throws {
         guard let p = peripheral, p.state == .connected else { throw DeviceLinkError.notConnected }
-        guard let c = controlChar else { throw DeviceLinkError.unsupported }
+        guard let c = characteristic else { throw DeviceLinkError.unsupported }
         guard commandWaiter == nil else { throw DeviceLinkError.busy }
         try await withCheckedThrowingContinuation { cont in
             let id = UUID()
@@ -271,9 +314,10 @@ final class LinkManager: NSObject, ObservableObject {
                 waiter.resume(throwing: DeviceLinkError.timeout)
                 // A late write reply carries no request ID. Reconnect before accepting another command.
                 self.controlChar = nil
+                self.airChar = nil
                 self.central.cancelPeripheralConnection(p)
             }
-            p.writeValue(Data([command.rawValue]), for: c, type: .withResponse)
+            p.writeValue(data, for: c, type: .withResponse)
         }
     }
 
@@ -308,6 +352,12 @@ final class LinkManager: NSObject, ObservableObject {
             pitch_danger=35\nbuzzer=1\nbacklight=85\nlog=1\nlog_interval=1\nremote_forward=+x
             redline=5000\nobd_probe=1\nspeed_correction=0\nfuel=lpg\nodo=248890.4
             """.utf8))
+        airSupported = true
+        airStatus = AirStatus(data: Data("""
+            live=1\nsupply=5020\nresult=none
+            left=ok\nleft_psi=28.7\nleft_mv=1469\nleft_steady=1\nleft_zero=321.0\nleft_gain=1.0000
+            right=ok\nright_psi=24.2\nright_mv=1468\nright_steady=0\nright_zero=500.0\nright_gain=1.0000
+            """.utf8))
     }
     #endif
 
@@ -319,11 +369,15 @@ final class LinkManager: NSObject, ObservableObject {
         navChar = nil
         configChar = nil
         controlChar = nil
+        airChar = nil
+        airSupported = false
+        airStatus = nil
         configState = .unavailable
         pendingConfig = [:]
         writingConfig = nil
         configSaving = false
         finishReads(nil)
+        finishAirReads(nil)
         commandWaiter?.resume(throwing: DeviceLinkError.notConnected)
         commandWaiter = nil
     }
@@ -401,7 +455,8 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard let s = p.services?.first(where: { $0.uuid == NavProtocol.service }) else { return }
-        p.discoverCharacteristics([NavProtocol.characteristic, NavProtocol.config, NavProtocol.control], for: s)
+        p.discoverCharacteristics([NavProtocol.characteristic, NavProtocol.config, NavProtocol.control,
+                                   NavProtocol.air], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
@@ -409,6 +464,8 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         navChar = chars.first { $0.uuid == NavProtocol.characteristic }
         configChar = chars.first { $0.uuid == NavProtocol.config }
         controlChar = chars.first { $0.uuid == NavProtocol.control }
+        airChar = chars.first { $0.uuid == NavProtocol.air }
+        airSupported = airChar != nil
         if navChar != nil { startLocation() }
         if configChar != nil {
             if configState != .ready { configState = .loading }
@@ -419,7 +476,14 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
-        guard p == peripheral, c == configChar else { return }
+        guard p == peripheral else { return }
+        if c == airChar {
+            let status = error == nil ? c.value.flatMap { AirStatus(data: $0) } : nil
+            if let status { airStatus = status }
+            finishAirReads(status)
+            return
+        }
+        guard c == configChar else { return }
         if error == nil, let data = c.value {
             // keep local edits that the device hasn't confirmed yet
             var merged = DeviceConfig(data: data)
@@ -444,7 +508,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
-        guard p == peripheral, c == configChar || c == controlChar else { return }
+        guard p == peripheral, c == configChar || c == controlChar || c == airChar else { return }
         switch c.uuid {
         case NavProtocol.config:
             writingConfig = nil
@@ -458,7 +522,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
             } else {
                 flushConfig()
             }
-        case NavProtocol.control:
+        case NavProtocol.control, NavProtocol.air:
             let waiter = commandWaiter
             commandWaiter = nil
             if let error { waiter?.resume(throwing: error) } else { waiter?.resume() }

@@ -4,8 +4,10 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum Screen : uint8_t { SCREEN_SPEED = 0, SCREEN_ENGINE, SCREEN_DUAL, SCREEN_PEAKS, SCREEN_COMPARE, SCREEN_POWER, SCREEN_COUNT };
+enum Screen : uint8_t { SCREEN_SPEED = 0, SCREEN_ENGINE, SCREEN_DUAL, SCREEN_PEAKS, SCREEN_COMPARE, SCREEN_POWER, SCREEN_AIR, SCREEN_COUNT };   // saved by number: append only
 enum NavState : uint8_t { NAV_NO_PHONE = 0, NAV_NO_FIX, NAV_LIVE, NAV_OBD };   // NAV_OBD: speed from the car
+
+enum AirCell : uint8_t { AIRCELL_NO_SENSOR = 0, AIRCELL_OK, AIRCELL_WIRE, AIRCELL_NO_SUPPLY, AIRCELL_OVER };
 
 struct UiState {
   float pitch = 0, roll = 0;            // deg, smoothed (+pitch nose up, +roll right side down)
@@ -52,6 +54,9 @@ struct UiState {
   int efAcInW = -1, efDcInW = -1;       // input split: AC charger / XT60 (car, solar)
   int efMinutes = -1;                   // to full while charging, to empty while discharging
   int efLimit = -1;                     // charge limit, %
+  // air bag screen: left, right
+  uint8_t airCell[2] = {AIRCELL_NO_SENSOR, AIRCELL_NO_SENSOR};   // AirCell
+  float airPsi[2] = {0, 0};             // whole psi, valid while AIRCELL_OK
   // boot splash (when splash1 != nullptr)
   const char* splash1 = nullptr;
   const char* splash2 = nullptr;

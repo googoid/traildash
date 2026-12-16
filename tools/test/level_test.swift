@@ -43,6 +43,36 @@ struct LevelTest {
             let done = try attempt.finished(status(false, legacy ? nil : "applied"), expired: false)
             precondition(!running && done)
         }
+
+        // air bag sensors (text as air::formatStatus writes it)
+        func air(_ result: String, live: Int = 1, left: String = "ok", steady: Int = 1) -> AirStatus? {
+            AirStatus(data: Data("""
+                live=\(live)\nsupply=4980\nresult=\(result)
+                left=\(left)\nleft_psi=28.7\nleft_mv=1469\nleft_steady=\(steady)\nleft_zero=321.0\nleft_gain=1.0000
+                right=wire\nright_psi=0.0\nright_mv=0\nright_steady=0\nright_zero=500.0\nright_gain=1.0000
+
+                """.utf8))
+        }
+        let status1 = air("ok")!
+        precondition(status1.live && status1.supplyVolts == 4.98 && status1[.left].psi == 28.7)
+        precondition(status1.canCalibrate(.left) && !status1.canCalibrate(.right))
+        precondition(status1[.left].isCalibrated && !status1[.right].isCalibrated)
+        precondition(status1.problem(.left) == nil && status1.problem(.right) == "Check wire")
+        precondition(!air("ok", live: 0)!.canCalibrate(.left) && !air("ok", steady: 0)!.canCalibrate(.left))
+        precondition(AirStatus(data: Data()) == nil && AirStatus(data: Data("live=1\n".utf8)) == nil)
+        precondition(AirCommand.zero(.left).data == Data("zero=left".utf8))
+        precondition(AirCommand.gauge(.right, psi: 30.5).data == Data("gauge=right:30.5".utf8))
+        precondition(AirCommand.reset(.right).data == Data("reset=right".utf8))
+        precondition(AirCommand.parsePsi("30,5") == 30.5 && AirCommand.parsePsi(" 30.5 ") == 30.5)
+        for bad in ["", "9.9", "101", "x", "nan", "inf", "-30"] { precondition(AirCommand.parsePsi(bad) == nil) }
+        try AirCommand.zero(.left).confirm(status1)
+        for bad in [nil, air("none"), air("unsteady"), air("out_of_range")] {
+            do {
+                try AirCommand.zero(.left).confirm(bad)
+                fatalError("Expected a refused calibration")
+            } catch is DeviceLinkError {} catch is AirCommand.Refused {}
+        }
+        print("iOS air bag calibration tests passed")
         print("iOS level and SD status tests passed")
     }
 }

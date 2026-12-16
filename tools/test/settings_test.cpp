@@ -27,7 +27,7 @@ int main() {
   for (const char* bad : {"speed_correction=nan", "log_interval=inf", "roll_warn=-inf",
                           "speed_correction=9%", "backlight=", "redline=1e500", "log=yes",
                           "odo=", "odo=-2", "odo=nan", "odo=10000000", "odo=17km",
-                          "remote_forward=+xy", "can_listen=0", "ecoflow_user=42", "unknown=1",
+                          "remote_forward=+xy", "can_listen=0", "air_low=8", "ecoflow_user=42", "unknown=1",
                           "fuel=other", "missing_equals", "sd_error=0"}) {
     assert(!settings::updateFromPhone((std::string("backlight=42\nodo=100\n") + bad).c_str(), odo));
     assert(odo < 0 && cfg.backlight == brightness && settings::revision() == revision);
@@ -38,11 +38,28 @@ int main() {
   assert(settings::updateFromPhone("odo=0", odo) && odo == 0 && settings::revision() == revision);
   assert(settings::updateFromPhone("odo=234567.8\nbacklight=62\nspeed_correction=-3.24\nremote_forward=-Y", odo));
   assert(odo == 234567.8 && cfg.backlight == 62 && cfg.speedCorrPct == -3.2f && !strcmp(cfg.remoteForward, "-y"));
-  char text[2048];
+  settings::apply("air_low=8\nair_high=30.5");
+  assert(cfg.airLowPsi == 8 && cfg.airHighPsi == 30.5f);
+  settings::apply("air_low=-1\nair_high=nan");
+  assert(cfg.airLowPsi == 8 && cfg.airHighPsi == 30.5f);
+  settings::apply("air_low=100");
+  assert(cfg.airLowPsi == 99 && cfg.airHighPsi == 100);
+  settings::apply("air_low=8\nair_high=30.5");
+  // air bag calibration: plausible values only, and never from the phone's settings write
+  settings::apply("air_zero_left=321.5\nair_gain_right=1.05\nair_ratiometric=0");
+  for (const char* bad : {"air_zero_left=259", "air_zero_right=661", "air_zero_left=nan", "air_gain_left=0.8",
+                          "air_gain_right=1.2", "air_gain_middle=1", "air_zero_=500", "air_ratiometric=2"})
+    assert(!settings::update(bad) && !settings::updateFromPhone(bad, odo));
+  assert(!settings::updateFromPhone("air_zero_left=500", odo));
+  char text[3072];   // = configSize in storage.cpp
+  assert(settings::format(text, sizeof text) < sizeof text - 100);   // room for longer values
   assert(settings::format(text, sizeof text) < sizeof text);
   cfg = Settings{};
   settings::apply(text);
   assert(cfg.backlight == 62 && cfg.speedCorrPct == -3.2f && !strcmp(cfg.ecoflowUser, "12345"));
+  assert(cfg.airLowPsi == 8 && cfg.airHighPsi == 30.5f);
+  assert(cfg.airZeroMv[0] == 321.5f && cfg.airZeroMv[1] == 500 && cfg.airGain[0] == 1 && cfg.airGain[1] == 1.05f);
+  assert(!cfg.airRatiometric);
   settings::formatCompact(text, sizeof text);
   assert(settings::updateFromPhone(text, odo) && odo < 0);
   puts("settings tests passed");

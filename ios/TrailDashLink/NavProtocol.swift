@@ -9,6 +9,8 @@ enum NavProtocol {
     static let config = CBUUID(string: "1219E800-95D4-4A08-9572-1D76DCB4B1FF")
     /// Actions: write one byte (DeviceCommand).
     static let control = CBUUID(string: "CA5380E5-BE5F-4B00-8875-DB58900DAEAC")
+    /// Air bag sensors: read = live values and calibration (AirStatus), write = an AirCommand.
+    static let air = CBUUID(string: "BD029371-53E2-4204-A044-DA9E16BE82E3")
 
     static let flagSpeed: UInt8 = 0x01
     static let flagCourse: UInt8 = 0x02

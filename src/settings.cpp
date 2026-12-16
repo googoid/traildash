@@ -109,6 +109,22 @@ static bool applyLocal(Settings& s, const char* k, const char* v) {
     s.canListen = true;
     return false;
   }
+  if (!strcmp(k, "air_low") || !strcmp(k, "air_high")) {
+    double d;
+    if (!number(v, d) || d < 0 || d > 100) return false;
+    (k[4] == 'l' ? s.airLowPsi : s.airHighPsi) = (float)d;
+    return true;
+  }
+  if (!strcmp(k, "air_ratiometric")) return boolean(v, s.airRatiometric);
+  if (!strncmp(k, "air_zero_", 9) || !strncmp(k, "air_gain_", 9)) {
+    const int side = !strcmp(k + 9, "left") ? 0 : !strcmp(k + 9, "right") ? 1 : -1;
+    double d;
+    if (side < 0 || !number(v, d)) return false;
+    const bool zero = k[4] == 'z';
+    if (zero ? !pressure::validZero(d) : !pressure::validGain(d)) return false;
+    (zero ? s.airZeroMv : s.airGain)[side] = (float)d;
+    return true;
+  }
   if (!strcmp(k, "ecoflow_user")) {
     const size_t len = strlen(v);
     if (len >= sizeof s.ecoflowUser || strspn(v, "0123456789") != len) return false;
@@ -146,6 +162,8 @@ static void fixup(Settings& s) {
   // danger must lie beyond warn
   if (s.rollDangerDeg < s.rollWarnDeg + 1) s.rollDangerDeg = s.rollWarnDeg + 1;
   if (s.pitchDangerDeg < s.pitchWarnDeg + 1) s.pitchDangerDeg = s.pitchWarnDeg + 1;
+  if (s.airLowPsi > 99) s.airLowPsi = 99;
+  if (s.airHighPsi < s.airLowPsi + 1) s.airHighPsi = s.airLowPsi + 1;
 }
 
 void apply(const char* text, void (*rejected)(const char*)) {
@@ -236,13 +254,25 @@ size_t format(char* out, size_t size) {
       "# (the minutes on petrol while an LPG car warms up read a little high)\n"
       "fuel = %s\n"
       "\n"
+      "# Air bag pressure limits, psi: outside them the AIR screen shows red\n"
+      "air_low = %g\n"
+      "air_high = %g\n"
+      "# Their calibration, set in the phone app: mV at 0 psi, and gain\n"
+      "air_zero_left = %.1f\n"
+      "air_gain_left = %.4f\n"
+      "air_zero_right = %.1f\n"
+      "air_gain_right = %.4f\n"
+      "# 1 = the sensors' output follows their supply voltage, 0 = it doesn't\n"
+      "air_ratiometric = %d\n"
+      "\n"
       "# EcoFlow Delta 2 with encrypted Bluetooth: the user ID of the EcoFlow account it is\n"
       "# registered to (digits). Empty = show only its charge level, without connecting.\n"
       "ecoflow_user = %s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
       (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.remoteForward,
       cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.canListen ? 1 : 0, cfg.speedCorrPct, fuelName(cfg.fuel),
-      cfg.ecoflowUser);
+      cfg.airLowPsi, cfg.airHighPsi, cfg.airZeroMv[0], cfg.airGain[0], cfg.airZeroMv[1], cfg.airGain[1],
+      cfg.airRatiometric ? 1 : 0, cfg.ecoflowUser);
   return n < 0 ? 0 : (size_t)n;
 }
 
