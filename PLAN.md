@@ -17,7 +17,7 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Cancel a pending touch gesture after I²C failures. A stale press must
   never become a tap, swipe, trip reset or calibration. Muting during a chirp must
   turn off the buzzer on the next control tick.
-- [ ] Clarify the calibration gesture and default CAN behavior in the quick start.
+- [x] Clarify the calibration gesture and default CAN behavior in the quick start.
 - [ ] Validate the configured forward axis and stationary sample window before
   replacing a mount. Tune motion limits against recorded stationary and moving data.
 

@@ -48,8 +48,14 @@ OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired
    `pio run -t upload`
 2. Wire the MPU-6050 to the XIAO (see [Remote IMU](#remote-imu-remote--the-tilt-sensor)) and flash it:
    `cd remote && pio run -t upload`
-3. Mount the sensor rigidly, park on flat ground and **hold the screen for 2 s** to set level.
+3. Mount the sensor rigidly and park on flat ground. Tap through to the **inclinometer**
+   (ROLL / PITCH), wait for live angles, then **hold for 2 s** and keep still until **LEVEL SET**.
+   A hold on the speed screen resets trip A and max speed.
 4. Optional: build the iPhone app (`ios/`), wire the CAN transceiver to the OBD port, insert a microSD card.
+
+The default **CAN LISTEN** mode records bus traffic without sending requests. GPS speed
+still works, but the trips and odometer won't advance and engine data is unavailable.
+See [OBD wiring](#obd-wiring-sn65hvd230) for transceiver requirements and configuration.
 
 To see the UI without any hardware: `tools/preview/build.sh` renders every screen to `preview/*.png`.
 
@@ -59,7 +65,7 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 |---|---|
 | Tap | Next screen: speed → engine → inclinometer → peaks → speed check → power. The screen shown is remembered across power-ups (SD card). |
 | Swipe left / right | Next / previous screen |
-| Hold 2 s | **Set level** — park on flat ground first. The screen blinks off briefly while it is saved. |
+| Hold 2 s on the inclinometer, peaks or power screen | **Set level** — park on flat ground first. Without an SD card the screen blinks briefly while saving. |
 | Hold 2 s on the speed screen | Reset max speed and trip (A) |
 | Hold 2 s on the engine screen | Reset trip B and average fuel use |
 | Hold 2 s on the speed check screen | Restart the car-vs-GPS average |
@@ -67,7 +73,9 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 | BOOT button | Short = next screen, long = same as hold |
 
 Mount the display wherever you like; the angles come from the remote IMU (below). Mount that
-rigidly, then **set level once** on flat ground with it connected.
+rigidly, then **set level once** on flat ground with it connected. If sensor data stops
+during leveling or the measurement times out, the previous reference stays in use.
+Wait for live angles and start Set Level again on flat ground.
 
 ## GPS speed — iPhone app (`ios/`)
 
