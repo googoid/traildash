@@ -11,7 +11,7 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Cancel Set Level on disconnect, stale samples or timeout. Discard old samples,
   keep the previous mount and require a new request after reconnection. Replay the
   interrupted calibration with the sensor returning at 30° and verify it still reads 30°.
-- [ ] Report the outcome over BLE. The iPhone must show an error on interruption,
+- [x] Report the outcome over BLE. The iPhone must show an error on interruption,
   failed status reads or timeout, including when an older level reference exists.
   Keep the existing settings keys for older clients.
 - [ ] Cancel a pending touch gesture after I²C failures. A stale press must

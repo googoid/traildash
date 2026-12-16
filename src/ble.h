@@ -2,6 +2,7 @@
 // and writes GPS speed + course to one characteristic, about once per second.
 #pragma once
 #include <stdint.h>
+#include "tilt.h"
 
 // Shared with the iOS app — keep in sync with ios/TrailDashLink/NavProtocol.swift
 #define NAV_SERVICE_UUID "CCCF9685-6127-47E1-9884-2E68EF1D44A3"
@@ -9,7 +10,8 @@
 
 // Settings (same service). Text, "key=value" lines, '\n'-separated:
 //   read   "v=1", device status (card, sensor, level, leveling: 0/1, read-only),
-//          "odo=<km>" (total distance, 0.1 km), then every setting in config.txt syntax
+//          level_result=idle|running|applied|interrupted|timeout (last attempt, read-only),
+//          "odo=<km>" (total distance, 0.1 km), then app settings in config.txt syntax
 //          (settings::formatCompact)
 //   write  the settings to change, e.g. "backlight=60\n"; clamped like config.txt,
 //          applied at once and saved to config.txt (with an SD card). Read again to
@@ -50,7 +52,7 @@ NavFix latest();   // copy of the most recent packet (seq == 0: none yet)
 // Phone app actions (CMD_*): the last one requested, cleared by taking it.
 uint8_t takeCommand();
 // Device status reported with the settings (call regularly).
-void setStatus(bool card, bool sensor, bool levelSet, bool leveling);
+void setStatus(bool card, bool sensor, bool levelSet, tilt::LevelState level);
 // Total distance: reported with the settings (call regularly) ...
 void setOdo(double km);
 // ... and a new value the app wrote ("odo=<km>"): true once per write.

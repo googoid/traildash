@@ -236,7 +236,7 @@ static void sensorTask(void*) {
         case CMD_RESET_TRIP_B: resetTripB(); showToast("TRIP B RESET"); break;
         default: break;
       }
-      blelink::setStatus(storage::mounted(), sh.sensorOk, sh.levelSet, sh.leveling);
+      blelink::setStatus(storage::mounted(), sh.sensorOk, sh.levelSet, tilt::levelState());
       double odo;
       if (blelink::takeOdo(odo)) { sh.odoKm = odo; sh.odoSet = true; showToast("ODOMETER SET"); }
       blelink::setOdo(sh.odoKm);

@@ -453,7 +453,7 @@ private struct ActionsSection: View {
                     levelStatus
                 }
             }
-            .disabled(levelPhase == .leveling || !link.config.sensorLive)
+            .disabled(levelPhase == .leveling || link.config.leveling || !link.config.sensorLive)
 
             Button(role: .destructive) { confirm = .peaks } label: {
                 Label("Reset Peak Angles", systemImage: "arrow.counterclockwise")
@@ -538,16 +538,12 @@ private struct ActionsSection: View {
             do {
                 withAnimation { levelPhase = .leveling }
                 try await link.perform(.setLevel)
-                try await Task.sleep(for: .milliseconds(300))
-                await link.reloadConfig()
-                guard link.config.leveling else {
-                    // the device didn't start: the sensor dropped out in the meantime
-                    throw LevelError.noSensor
-                }
-                let deadline = Date.now.addingTimeInterval(10)
-                while link.config.leveling && Date.now < deadline {
-                    try await Task.sleep(for: .milliseconds(400))
-                    await link.reloadConfig()
+                var attempt = LevelAttempt()
+                let deadline = ContinuousClock.now + .seconds(10)
+                while true {
+                    try await Task.sleep(for: .milliseconds(300))
+                    let status = await link.reloadConfig()
+                    if try attempt.finished(status, expired: ContinuousClock.now >= deadline) { break }
                 }
                 withAnimation { levelPhase = .done }
                 successes += 1
@@ -560,10 +556,6 @@ private struct ActionsSection: View {
         }
     }
 
-    private enum LevelError: LocalizedError {
-        case noSensor
-        var errorDescription: String? { "Level wasn't set: the remote sensor isn't sending data." }
-    }
 }
 
 #if DEBUG

@@ -61,7 +61,7 @@ class NavCb : public NimBLECharacteristicCallbacks {
 
 // Settings for the phone app (see ble.h). Runs in the NimBLE host task.
 static volatile uint8_t command = CMD_NONE;
-static volatile uint8_t status = 0;   // bit0 card, bit1 sensor, bit2 level set, bit3 leveling
+static uint8_t status = 0;   // bit0 card, bit1 sensor, bit2 level set, bits 3+ LevelState
 static char* cfgBuf = nullptr;        // PSRAM (internal RAM is short); only the host task uses it
 static double odoKm = 0;              // reported (guarded by mux: a double isn't written atomically)
 static double odoSet = 0;             // written by the app ...
@@ -77,12 +77,18 @@ class CfgCb : public NimBLECharacteristicCallbacks {
     if (!cfgBuffer()) return;
     char* buf = cfgBuf;
     const size_t size = CFG_MAX_LEN;
-    uint8_t st = status;
+    const uint8_t st = __atomic_load_n(&status, __ATOMIC_RELAXED);
+    const auto level = static_cast<tilt::LevelState>(st >> 3);
+    const char* result = level == tilt::LevelState::Running ? "running"
+                       : level == tilt::LevelState::Applied ? "applied"
+                       : level == tilt::LevelState::Interrupted ? "interrupted"
+                       : level == tilt::LevelState::TimedOut ? "timeout" : "idle";
     portENTER_CRITICAL(&mux);
     const double odo = odoKm;
     portEXIT_CRITICAL(&mux);
-    int n = snprintf(buf, size, "v=%d\ncard=%d\nsensor=%d\nlevel=%d\nleveling=%d\nodo=%.1f\n", CFG_PROTO_VER,
-                     st & 1, (st >> 1) & 1, (st >> 2) & 1, (st >> 3) & 1, odo);
+    int n = snprintf(buf, size, "v=%d\ncard=%d\nsensor=%d\nlevel=%d\nleveling=%d\nlevel_result=%s\nodo=%.1f\n",
+                     CFG_PROTO_VER, st & 1, (st >> 1) & 1, (st >> 2) & 1, level == tilt::LevelState::Running,
+                     result, odo);
     n += settings::formatCompact(buf + n, size - n);
     c->setValue((const uint8_t*)buf, n);   // long reads: called once, the rest is read from this copy
   }
@@ -133,8 +139,9 @@ bool takeOdo(double& km) {
 
 uint8_t takeCommand() { return __atomic_exchange_n(&command, (uint8_t)CMD_NONE, __ATOMIC_ACQ_REL); }
 
-void setStatus(bool card, bool sensor, bool levelSet, bool leveling) {
-  status = (card ? 1 : 0) | (sensor ? 2 : 0) | (levelSet ? 4 : 0) | (leveling ? 8 : 0);
+void setStatus(bool card, bool sensor, bool levelSet, tilt::LevelState level) {
+  const uint8_t st = (card ? 1 : 0) | (sensor ? 2 : 0) | (levelSet ? 4 : 0) | (static_cast<uint8_t>(level) << 3);
+  __atomic_store_n(&status, st, __ATOMIC_RELAXED);
 }
 
 // Remote IMU (shared/imu_link.h): batches of raw samples, ~25 writes/s.

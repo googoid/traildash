@@ -86,8 +86,9 @@ final class LinkManager: NSObject, ObservableObject {
     private var pendingConfig: [String: String] = [:]   // changed locally, not written yet
     private var writingConfig: [String: String]?        // the write in flight
     private var lastPoll = Date.distantPast             // last settings re-read for the odometer
-    private var readWaiters: [CheckedContinuation<Void, Never>] = []
+    private var readWaiters: [UUID: CheckedContinuation<DeviceConfig?, Never>] = [:]
     private var commandWaiter: CheckedContinuation<Void, Error>?
+    private var commandID = UUID()
 
     private var savedPeripheralID: UUID? {
         get { UserDefaults.standard.string(forKey: Keys.peripheral).flatMap(UUID.init) }
@@ -233,14 +234,25 @@ final class LinkManager: NSObject, ObservableObject {
 
     func setConfig(_ key: String, _ value: String) { setConfig([key: value]) }
 
-    /// Read the settings and device status again; returns when the answer is in (or the link drops).
+    /// Return only a fresh status. A failed read must never confirm an action from cached data.
     @MainActor
-    func reloadConfig() async {
-        guard configChar != nil else { return }
-        await withCheckedContinuation { cont in
-            readWaiters.append(cont)
+    @discardableResult
+    func reloadConfig() async -> DeviceConfig? {
+        guard configChar != nil else { return nil }
+        return await withCheckedContinuation { cont in
+            let id = UUID()
+            readWaiters[id] = cont
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.readWaiters.removeValue(forKey: id)?.resume(returning: nil)
+            }
             readConfig()
         }
+    }
+
+    private func finishReads(_ result: DeviceConfig?) {
+        let waiters = readWaiters
+        readWaiters.removeAll()
+        for waiter in waiters.values { waiter.resume(returning: result) }
     }
 
     /// Run an action on the device; returns once the device has accepted it.
@@ -250,16 +262,24 @@ final class LinkManager: NSObject, ObservableObject {
         guard let c = controlChar else { throw DeviceLinkError.unsupported }
         guard commandWaiter == nil else { throw DeviceLinkError.busy }
         try await withCheckedThrowingContinuation { cont in
+            let id = UUID()
+            commandID = id
             commandWaiter = cont
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, self.commandID == id, let waiter = self.commandWaiter else { return }
+                self.commandWaiter = nil
+                waiter.resume(throwing: DeviceLinkError.timeout)
+                // A late write reply carries no request ID. Reconnect before accepting another command.
+                self.controlChar = nil
+                self.central.cancelPeripheralConnection(p)
+            }
             p.writeValue(Data([command.rawValue]), for: c, type: .withResponse)
         }
     }
 
     private func readConfig() {
         guard let p = peripheral, let c = configChar, p.state == .connected else {
-            let waiters = readWaiters
-            readWaiters = []
-            waiters.forEach { $0.resume() }
+            finishReads(nil)
             return
         }
         p.readValue(for: c)
@@ -303,9 +323,7 @@ final class LinkManager: NSObject, ObservableObject {
         pendingConfig = [:]
         writingConfig = nil
         configSaving = false
-        let waiters = readWaiters
-        readWaiters = []
-        waiters.forEach { $0.resume() }
+        finishReads(nil)
         commandWaiter?.resume(throwing: DeviceLinkError.notConnected)
         commandWaiter = nil
     }
@@ -401,7 +419,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
-        guard c.uuid == NavProtocol.config else { return }
+        guard p == peripheral, c == configChar else { return }
         if error == nil, let data = c.value {
             // keep local edits that the device hasn't confirmed yet
             var merged = DeviceConfig(data: data)
@@ -414,9 +432,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         } else if configState == .loading {
             configError = error?.localizedDescription ?? "Couldn't read the settings."
         }
-        let waiters = readWaiters
-        readWaiters = []
-        waiters.forEach { $0.resume() }
+        finishReads(error == nil && c.value != nil ? config : nil)
     }
 
     private func rememberOdometer(_ km: Double) {
@@ -428,6 +444,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        guard p == peripheral, c == configChar || c == controlChar else { return }
         switch c.uuid {
         case NavProtocol.config:
             writingConfig = nil

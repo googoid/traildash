@@ -8,3 +8,9 @@ c++ -std=c++17 -O2 -Wall -Isrc tools/test/ecoflow_test.cpp -o .pio/test/ecoflow_
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
   src/settings.cpp src/remote.cpp src/tilt.cpp tools/test/sensors_test.cpp -o .pio/test/sensors_test
 .pio/test/sensors_test
+if command -v swiftc >/dev/null; then
+  swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/DeviceConfig.swift tools/test/level_test.swift -o .pio/test/level_test
+  .pio/test/level_test
+else
+  echo "Skipping iOS level tests (swiftc unavailable)"
+fi

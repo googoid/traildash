@@ -34,6 +34,8 @@ struct DeviceConfig: Equatable {
     var sensorLive: Bool { bool(Key.sensor) }
     var levelSet: Bool { bool(Key.level) }
     var leveling: Bool { bool(Key.leveling) }
+    /// Older firmware only reports the leveling and level flags.
+    var levelResult: String? { values["level_result"] }
     /// Total distance the device counted (km); settable (to add a drive it missed).
     var odometerKm: Double? { number(Key.odometer) }
 
@@ -78,13 +80,44 @@ enum DeviceCommand: UInt8 {
 }
 
 enum DeviceLinkError: LocalizedError {
-    case notConnected, busy, unsupported
+    case notConnected, busy, unsupported, timeout
 
     var errorDescription: String? {
         switch self {
         case .notConnected: "TrailDash isn't connected."
         case .busy: "TrailDash is still busy with the last request."
         case .unsupported: "The TrailDash firmware is too old for this."
+        case .timeout: "TrailDash didn't confirm the command. Check the display before trying again."
         }
+    }
+}
+
+/// The stored level flag can already be true before this attempt starts.
+struct LevelAttempt {
+    private var sawRunning = false
+
+    enum Failure: LocalizedError {
+        case interrupted, timeout, unconfirmed
+        var errorDescription: String? {
+            switch self {
+            case .interrupted: "Leveling stopped. Check the sensor and try again on level ground."
+            case .timeout: "Leveling timed out. Check the display before trying again."
+            case .unconfirmed: "Couldn't confirm the new level. Check the display."
+            }
+        }
+    }
+
+    /// False while collecting samples, true only for a confirmed completion.
+    mutating func finished(_ status: DeviceConfig?, expired: Bool) throws -> Bool {
+        if expired || status?.levelResult == "timeout" { throw Failure.timeout }
+        guard let status else { throw Failure.unconfirmed }
+        guard status.sensorLive, status.levelResult != "interrupted" else { throw Failure.interrupted }
+        if status.leveling {
+            sawRunning = true
+            return false
+        }
+        guard sawRunning, status.levelSet, status.values[DeviceConfig.Key.leveling] == "0",
+              status.levelResult == nil || status.levelResult == "applied" else { throw Failure.unconfirmed }
+        return true
     }
 }
