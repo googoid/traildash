@@ -27,6 +27,11 @@ static bool readFile(const char* path, char* buf, size_t size) {
   FILE* f = fopen(path, "r");
   if (!f) return false;
   size_t n = fread(buf, 1, size - 1, f);
+  // A config file larger than the input buffer may end in the middle of a value.
+  if (n == size - 1 && fgetc(f) != EOF) {
+    while (n && buf[n - 1] != '\n' && buf[n - 1] != '\r') --n;
+    Serial.printf("[sd] %s truncated to complete lines\n", path);
+  }
   fclose(f);
   buf[n] = 0;
   return true;
@@ -266,7 +271,7 @@ bool begin() {
   if (!buf) return true;
   const char* path = SDDIR "/config.txt";
   if (readFile(path, buf, bufSize)) {
-    settings::apply(buf, [](const char* k) { Serial.printf("[sd] config.txt: unknown setting \"%s\"\n", k); });
+    settings::apply(buf, [](const char* k) { Serial.printf("[sd] config.txt: invalid or unknown setting \"%s\"\n", k); });
     Serial.println("[sd] config.txt loaded");
   } else {
     settings::format(buf, bufSize);

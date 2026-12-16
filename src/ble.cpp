@@ -95,23 +95,22 @@ class CfgCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
     if (!cfgBuffer()) return;
     NimBLEAttValue v = c->getValue();
-    size_t n = v.size() < CFG_MAX_LEN ? v.size() : CFG_MAX_LEN;
+    const size_t n = v.size();
+    if (!n || n > CFG_MAX_LEN || memchr(v.data(), 0, n)) return;
     memcpy(cfgBuf, v.data(), n);
     cfgBuf[n] = 0;
-    double odo = -1;
-    settings::parseKv(cfgBuf, [](const char* k, const char* v, void* p) {
-      if (!strcmp(k, "odo")) *(double*)p = atof(v);
-    }, &odo);
-    if (odo >= 0 && odo < 10e6) {
+    double odo;
+    if (!settings::updateFromPhone(cfgBuf, odo)) {
+      Serial.println("[ble] rejected settings update");
+      return;
+    }
+    if (odo >= 0) {
       portENTER_CRITICAL(&mux);
       odoSet = odo;
       odoPending = true;
       portEXIT_CRITICAL(&mux);
       Serial.printf("[ble] odometer from the app: %.1f km\n", odo);
     }
-    bool ok = settings::update(cfgBuf);
-    if (!ok && odo < 0) Serial.println("[ble] settings from the app: nothing known in it");
-    else if (ok) Serial.println("[ble] settings from the app");
   }
 };
 

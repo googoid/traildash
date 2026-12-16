@@ -276,7 +276,9 @@ the 2005 4Runner). Older K-line / J1850 cars don't work this way.
 
 `src/config.h` holds the defaults (and filter tuning). With a microSD card (FAT32) in the display,
 the user settings are in `/incl/config.txt` — written with the defaults on first start; edit it on a
-computer and restart. The card also stores:
+computer and restart. Use `1` or `true` for enabled and `0` or `false` for disabled.
+An invalid `can_listen` value selects listen-only mode. The CAN mode and EcoFlow
+account ID are local settings and cannot be changed from the phone. The card also stores:
 
 | File | Content |
 |---|---|

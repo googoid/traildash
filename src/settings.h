@@ -35,17 +35,20 @@ inline const char* fuelName(uint8_t fuel) { return fuel == FUEL_LPG ? "lpg" : "p
 
 namespace settings {
 // Calls fn for every "key = value" line ('#' starts a comment; spaces trimmed).
-void parseKv(const char* text, void (*fn)(const char* key, const char* val, void* ctx), void* ctx);
-// Apply a config file's text to cfg (unknown keys are reported through `unknown`, may be null).
-void apply(const char* text, void (*unknown)(const char* key) = nullptr);
+// Returns false if a malformed or oversized line was skipped.
+bool parseKv(const char* text, void (*fn)(const char* key, const char* val, void* ctx), void* ctx);
+// Apply valid config file entries, reporting bad values and unknown keys.
+void apply(const char* text, void (*rejected)(const char* key) = nullptr);
 // The full config file for the current cfg, with comments.
 size_t format(char* out, size_t size);
 
 // Phone app (BLE, see ble.h): the current cfg as bare "key=value" lines ...
 size_t formatCompact(char* out, size_t size);
-// ... and changes from it: "key=value" lines, validated on a copy of cfg, then swapped in.
-// Returns false if the text held no known setting.
+// Local changes, including the serial EcoFlow ID command.
 bool update(const char* text);
+// BLE writes can only change compact settings and the odometer. A negative
+// odometer means no correction was requested or the write was rejected.
+bool updateFromPhone(const char* text, double& odo);
 // Counts changes made by update() (the SD task rewrites config.txt when it moves).
 uint32_t revision();
 }  // namespace settings

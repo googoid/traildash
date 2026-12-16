@@ -13,7 +13,8 @@
 //          level_result=idle|running|applied|interrupted|timeout (last attempt, read-only),
 //          "odo=<km>" (total distance, 0.1 km), then app settings in config.txt syntax
 //          (settings::formatCompact)
-//   write  the settings to change, e.g. "backlight=60\n"; clamped like config.txt,
+//   write  only the app settings above (can_listen and ecoflow_user stay local),
+//          e.g. "backlight=60\n", clamped like config.txt,
 //          applied at once and saved to config.txt (with an SD card). Read again to
 //          see the values in effect. "odo=<km>" sets the total distance (state file,
 //          not config.txt), e.g. to add a drive it missed.

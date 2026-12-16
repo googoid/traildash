@@ -23,7 +23,7 @@ its tests and the updated checklist. Explain why the change is needed.
 
 ## 2. Constrain device changes and protect stored data
 
-- [ ] Parse complete, finite values. Keep listen-only enabled for malformed CAN
+- [x] Parse complete, finite values. Keep listen-only enabled for malformed CAN
   settings. Test blank, mistyped, non-finite and boundary values. Restrict BLE writes
   to documented app settings and validate odometer corrections separately.
 - [ ] Add physical enrollment for the phone and IMU, separate their permissions and
@@ -82,6 +82,13 @@ its tests and the updated checklist. Explain why the change is needed.
   estimated consumption. Keep historical reference data out of the user's log.
 
 ## Verification
+
+The first batch passed the display firmware build, unsigned iOS simulator build,
+EcoFlow tests, settings tests, simulated sensor and control tests, and Swift level
+status tests. All 29 generated previews matched the checked-in pixels. The sensor
+tests substitute a clock, I²C, memory allocation and preferences on the host.
+The Swift tests cover status interpretation, including legacy flags. Physical BLE
+callbacks and persistence across power loss still need bench testing.
 
 - Run `tools/test/run.sh` for host regressions and `~/.platformio/penv/bin/pio run`
   from each affected firmware project. Build TrailDashLink for a generic simulator

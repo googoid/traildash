@@ -1,5 +1,7 @@
 #include "settings.h"
 #include <ctype.h>
+#include <errno.h>
+#include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,20 +12,25 @@ Settings cfg;
 
 namespace settings {
 
-void parseKv(const char* text, void (*fn)(const char*, const char*, void*), void* ctx) {
+bool parseKv(const char* text, void (*fn)(const char*, const char*, void*), void* ctx) {
+  bool valid = true;
   char line[128];
   const char* p = text;
   while (*p) {
     size_t n = strcspn(p, "\r\n");
-    size_t m = n < sizeof line - 1 ? n : sizeof line - 1;
-    memcpy(line, p, m);
-    line[m] = 0;
+    const char* start = p;
     p += n;
     while (*p == '\r' || *p == '\n') p++;
 
-    if (char* h = strchr(line, '#')) *h = 0;
+    if (const char* h = (const char*)memchr(start, '#', n)) n = h - start;
+    if (n >= sizeof line) { valid = false; continue; }  // never parse a truncated value
+    memcpy(line, start, n);
+    line[n] = 0;
     char* eq = strchr(line, '=');
-    if (!eq) continue;
+    if (!eq) {
+      if (strspn(line, " \t") != n) valid = false;
+      continue;
+    }
     *eq = 0;
     char *k = line, *v = eq + 1;
     while (isspace((unsigned char)*k)) k++;
@@ -31,55 +38,100 @@ void parseKv(const char* text, void (*fn)(const char*, const char*, void*), void
     for (char* e = k + strlen(k); e > k && isspace((unsigned char)e[-1]);) *--e = 0;
     for (char* e = v + strlen(v); e > v && isspace((unsigned char)e[-1]);) *--e = 0;
     if (*k) fn(k, v, ctx);
+    else valid = false;
   }
+  return valid;
 }
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-// One "key = value" line into ctx->s. Values are clamped to sane ranges here, so whatever
-// arrives (hand-edited file, phone app) can't break the device.
+static bool number(const char* v, double& value) {
+  char* end;
+  errno = 0;
+  value = strtod(v, &end);
+  return end != v && !*end && errno != ERANGE && isfinite(value);
+}
+
+static bool boolean(const char* v, bool& value) {
+  if (!strcmp(v, "1") || !strcasecmp(v, "true")) value = true;
+  else if (!strcmp(v, "0") || !strcasecmp(v, "false")) value = false;
+  else return false;
+  return true;
+}
+
+// Only settings intentionally exposed in the phone app belong here.
+static bool applyCommon(Settings& s, const char* k, const char* v) {
+  if (!strcmp(k, "buzzer")) return boolean(v, s.buzzer);
+  if (!strcmp(k, "log")) return boolean(v, s.log);
+  if (!strcmp(k, "obd_probe")) return boolean(v, s.obdProbe);
+  if (!strcmp(k, "remote_forward")) {
+    const char* axis = (*v == '-' || *v == '+') ? v + 1 : v;
+    char ax = (char)tolower((unsigned char)*axis);
+    if ((ax != 'x' && ax != 'y' && ax != 'z') || axis[1]) return false;
+    s.remoteForward[0] = *v == '-' ? '-' : '+';
+    s.remoteForward[1] = ax;
+    return true;
+  }
+  if (!strcmp(k, "fuel")) {
+    if (!strcasecmp(v, "lpg") || !strcasecmp(v, "gas")) s.fuel = FUEL_LPG;
+    else if (!strcasecmp(v, "petrol") || !strcasecmp(v, "gasoline")) s.fuel = FUEL_PETROL;
+    else return false;
+    return true;
+  }
+  double d;
+  if (!number(v, d) || fabs(d) > FLT_MAX) return false;
+  float f = (float)d;
+  // Leave at least one degree for the danger threshold.
+  if (!strcmp(k, "roll_warn")) s.rollWarnDeg = clampf(f, 1, 59);
+  else if (!strcmp(k, "roll_danger")) s.rollDangerDeg = clampf(f, 1, 60);
+  else if (!strcmp(k, "pitch_warn")) s.pitchWarnDeg = clampf(f, 1, 59);
+  else if (!strcmp(k, "pitch_danger")) s.pitchDangerDeg = clampf(f, 1, 60);
+  else if (!strcmp(k, "backlight")) s.backlight = (uint8_t)clampf(f, 5, 100);
+  else if (!strcmp(k, "log_interval")) s.logIntervalS = clampf(f, 0.2f, 60);
+  else if (!strcmp(k, "redline")) s.redlineRpm = clampf(f, 2000, ENGINE_GAUGE_RPM);
+  else if (!strcmp(k, "speed_correction")) s.speedCorrPct = roundf(clampf(f, -20, 20) * 10) / 10;
+  else return false;
+  return true;
+}
+
+static bool applyLocal(Settings& s, const char* k, const char* v) {
+  if (!strcmp(k, "obd_name")) return true;  // retired Bluetooth adapter
+  if (!strcmp(k, "can_listen")) {
+    if (boolean(v, s.canListen)) return true;
+    s.canListen = true;
+    return false;
+  }
+  if (!strcmp(k, "ecoflow_user")) {
+    const size_t len = strlen(v);
+    if (len >= sizeof s.ecoflowUser || strspn(v, "0123456789") != len) return false;
+    memcpy(s.ecoflowUser, v, len + 1);
+    return true;
+  }
+  return applyCommon(s, k, v);
+}
+
 struct ApplyCtx {
   Settings* s;
-  void (*unknown)(const char* key);
-  int known = 0;   // settings recognised
+  void (*rejected)(const char* key);
+  double* phoneOdo = nullptr;
+  bool accepted = false;
+  bool invalid = false;
 };
 
 static void applyOne(const char* k, const char* v, void* p) {
-  ApplyCtx& c = *(ApplyCtx*)p;
-  Settings& s = *c.s;
-  float f = (float)atof(v);
-  if (!strcmp(k, "roll_warn")) s.rollWarnDeg = clampf(f, 1, 60);
-  else if (!strcmp(k, "roll_danger")) s.rollDangerDeg = clampf(f, 1, 60);
-  else if (!strcmp(k, "pitch_warn")) s.pitchWarnDeg = clampf(f, 1, 60);
-  else if (!strcmp(k, "pitch_danger")) s.pitchDangerDeg = clampf(f, 1, 60);
-  else if (!strcmp(k, "buzzer")) s.buzzer = f != 0;
-  else if (!strcmp(k, "backlight")) s.backlight = (uint8_t)clampf(f, 5, 100);
-  else if (!strcmp(k, "log")) s.log = f != 0;
-  else if (!strcmp(k, "log_interval")) s.logIntervalS = clampf(f, 0.2f, 60);
-  else if (!strcmp(k, "obd_name")) {}   // the old Bluetooth OBD adapter: ignored
-  else if (!strcmp(k, "remote_forward")) {
-    char sg = v[0] == '-' ? '-' : '+';
-    char ax = (char)tolower((unsigned char)(v[0] == '-' || v[0] == '+' ? v[1] : v[0]));
-    if (ax == 'x' || ax == 'y' || ax == 'z') { s.remoteForward[0] = sg; s.remoteForward[1] = ax; s.remoteForward[2] = 0; }
-  } else if (!strcmp(k, "redline")) s.redlineRpm = clampf(f, 2000, ENGINE_GAUGE_RPM);
-  else if (!strcmp(k, "obd_probe")) s.obdProbe = f != 0;
-  else if (!strcmp(k, "can_listen")) s.canListen = f != 0;
-  else if (!strcmp(k, "speed_correction")) s.speedCorrPct = clampf(roundf(f * 10) / 10, -20, 20);
-  else if (!strcmp(k, "fuel")) {
-    if (!strcasecmp(v, "lpg") || !strcasecmp(v, "gas")) s.fuel = FUEL_LPG;
-    else if (!strcasecmp(v, "petrol") || !strcasecmp(v, "gasoline")) s.fuel = FUEL_PETROL;
-  }
-  else if (!strcmp(k, "ecoflow_user")) {   // digits only
-    size_t j = 0;
-    for (size_t i = 0; v[i] && j < sizeof s.ecoflowUser - 1; i++)
-      if (isdigit((unsigned char)v[i])) s.ecoflowUser[j++] = v[i];
-    s.ecoflowUser[j] = 0;
-  }
+  auto& c = *(ApplyCtx*)p;
+  bool valid;
+  if (!c.phoneOdo) valid = applyLocal(*c.s, k, v);
+  else if (!strcmp(k, "odo")) {
+    double km;
+    valid = number(v, km) && km >= 0 && km < 10000000;
+    if (valid) *c.phoneOdo = km;
+  } else valid = applyCommon(*c.s, k, v);
+  if (valid) c.accepted = true;
   else {
-    if (c.unknown) c.unknown(k);
-    return;
+    c.invalid = true;
+    if (c.rejected) c.rejected(k);
   }
-  c.known++;
 }
 
 static void fixup(Settings& s) {
@@ -88,8 +140,8 @@ static void fixup(Settings& s) {
   if (s.pitchDangerDeg < s.pitchWarnDeg + 1) s.pitchDangerDeg = s.pitchWarnDeg + 1;
 }
 
-void apply(const char* text, void (*unknown)(const char*)) {
-  ApplyCtx c{&cfg, unknown};
+void apply(const char* text, void (*rejected)(const char*)) {
+  ApplyCtx c{&cfg, rejected};
   parseKv(text, applyOne, &c);
   fixup(cfg);
 }
@@ -97,17 +149,25 @@ void apply(const char* text, void (*unknown)(const char*)) {
 static volatile uint32_t rev = 0;
 uint32_t revision() { return rev; }
 
-bool update(const char* text) {
-  Settings s = cfg;   // a copy: the other tasks never see a half-applied change
-  ApplyCtx c{&s, nullptr};
-  parseKv(text, applyOne, &c);
-  if (!c.known) return false;
+static bool updateValidated(const char* text, double* phoneOdo) {
+  Settings s = cfg;
+  ApplyCtx c{&s, nullptr, phoneOdo};
+  if (!parseKv(text, applyOne, &c) || !c.accepted || c.invalid) return false;
   fixup(s);
   if (memcmp(&s, &cfg, sizeof s) != 0) {   // padding is equal too: s started as a copy
     cfg = s;
     rev = rev + 1;
   }
   return true;
+}
+
+bool update(const char* text) { return updateValidated(text, nullptr); }
+
+bool updateFromPhone(const char* text, double& odo) {
+  double km = -1;
+  bool ok = updateValidated(text, &km);
+  odo = ok ? km : -1;
+  return ok;
 }
 
 size_t formatCompact(char* out, size_t size) {

@@ -369,8 +369,9 @@ static void sensorTask(void*) {
           line[n++] = (char)d;
         }
         line[n] = 0;
-        settings::update(line);
-        Serial.printf("[ef] ecoflow_user %s\n", cfg.ecoflowUser[0] ? "set" : "cleared");
+        if (settings::update(line))
+          Serial.printf("[ef] ecoflow_user %s\n", cfg.ecoflowUser[0] ? "set" : "cleared");
+        else Serial.println("[ef] invalid user ID");
       }
       else if (c == 'k') obd::requestSelfTest();
       else if (c == 'x') obd::requestSniff();
