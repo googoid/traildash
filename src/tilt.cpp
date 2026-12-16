@@ -109,16 +109,19 @@ static void buildMount(V3 up) {
 // is therefore only queued here; the render task pauses the display and calls
 // commitSave() (see main.cpp).
 static float pendingM[9];
-static volatile bool savePending = false;
+static portMUX_TYPE saveMux = portMUX_INITIALIZER_UNLOCKED;
+static bool savePending = false;
 // "mount_r": the key used when there was also a built-in IMU ("mount", now unused),
 // so a level reference set for the remote IMU then still applies.
 static const char* const NVS_KEY = "mount_r";
 
 static void saveMount() {
   float m[9] = {mF.x, mF.y, mF.z, mL.x, mL.y, mL.z, mU.x, mU.y, mU.z};
-  memcpy(pendingM, m, sizeof m);
   levelStored = true;
-  savePending = true;   // set last: pendingM is complete when this is seen
+  portENTER_CRITICAL(&saveMux);
+  memcpy(pendingM, m, sizeof m);
+  savePending = true;
+  portEXIT_CRITICAL(&saveMux);
 }
 
 static bool loadMount() {
@@ -287,23 +290,28 @@ void startLevelCalibration() {
 LevelState levelState() { return calibration; }
 bool seeding() { return seedN >= 0; }
 bool isLevelCalibrated() { return levelStored; }
-bool hasUnsavedLevel() { return savePending; }
+bool hasUnsavedLevel() {
+  portENTER_CRITICAL(&saveMux);
+  bool pending = savePending;
+  portEXIT_CRITICAL(&saveMux);
+  return pending;
+}
 
 void commitSave() {
-  if (!savePending) return;
   float m[9];
-  memcpy(m, pendingM, sizeof m);
-  savePending = false;
+  if (!takePendingLevel(m)) return;
   Preferences p;
   p.begin("incl", false);
   p.putBytes(NVS_KEY, m, sizeof m);
   p.end();
 }
 bool takePendingLevel(float m[9]) {
-  if (!savePending) return false;
-  memcpy(m, pendingM, sizeof pendingM);
+  portENTER_CRITICAL(&saveMux);
+  bool pending = savePending;
+  if (pending) memcpy(m, pendingM, sizeof pendingM);
   savePending = false;
-  return true;
+  portEXIT_CRITICAL(&saveMux);
+  return pending;
 }
 
 bool getMount(float m[9]) {

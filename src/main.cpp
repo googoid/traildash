@@ -66,6 +66,7 @@ struct Shared {
 };
 static Shared sh;
 static storage::StateSaver stateSaver;
+static storage::SettingsSaver settingsSaver;
 
 static void showToast(const char* msg) {
   sh.toast = msg;
@@ -564,7 +565,7 @@ static void loadFromSd() {
     sh.levelSet = true;
     Serial.println("[sd] level reference loaded");
   } else if (tilt::getMount(m)) {   // first run with a card: copy the one from flash
-    Serial.printf("[sd] level reference copied from flash%s\n", storage::saveLevel(m) ? "" : " - FAILED");
+    settingsSaver.queueLevel(m);
   }
   if (storage::loadState(saved)) {
     sh.peakRollL = saved.peakRollL; sh.peakRollR = saved.peakRollR;
@@ -606,29 +607,15 @@ static void storageTask(void*) {
     if (cfg.obdProbe) storage::appendText("probe.txt", b, n, 32u << 20);
   }
   uint32_t lastLog = 0, lastSync = millis(), lastObd = 0;
-  uint32_t cfgRev = settings::revision(), cfgChangedAt = 0;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(100));
     uint32_t now = millis();
 
-    // settings changed in the phone app: save once they've been still for a second
-    // (a brightness slider sends a stream of changes)
-    uint32_t rev = settings::revision();
-    if (rev != cfgRev) { cfgRev = rev; cfgChangedAt = now ? now : 1; }
-    if (cfgChangedAt && now - cfgChangedAt >= 1000) {
-      cfgChangedAt = 0;
-      bool ok = storage::saveConfig();
-      Serial.printf("[sd] config.txt saved%s\n", ok ? "" : " - FAILED");
-      if (!ok) showToast("SD WRITE FAILED");
-    }
     updateLog();
 
     float m[9];
-    if (tilt::takePendingLevel(m)) {
-      bool ok = storage::saveLevel(m);
-      Serial.printf("[sd] level reference saved%s\n", ok ? "" : " - FAILED");
-      if (!ok) showToast("SD WRITE FAILED");
-    }
+    if (tilt::takePendingLevel(m)) settingsSaver.queueLevel(m);
+    if (!settingsSaver.poll(now)) showToast("SD WRITE FAILED");
 
     if (!stateSaver.poll(now, saved, currentState)) {
       Serial.println("[sd] state save FAILED");

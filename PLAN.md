@@ -38,7 +38,8 @@ its tests and the updated checklist. Explain why the change is needed.
   during a save, an unavailable directory and timer wraparound.
 - [x] Stage and sync settings before replacing config.txt. Test interrupted writes,
   both sides of the rename, failed staging and deliberate deletion for defaults.
-- [ ] Retry failed config and level saves.
+- [x] Retry failed SD config and level saves after two seconds. Preserve the
+  slider debounce and let newer changes supersede pending values.
 - [ ] Check log flush and sync results and expose storage status. Exercise a
   full card, a removed card, interrupted writes and operation without a card.
 

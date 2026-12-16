@@ -367,4 +367,34 @@ bool saveConfig() {
   return good;
 }
 
+void SettingsSaver::queueLevel(const float m[9]) {
+  memcpy(level, m, sizeof level);
+  levelWrite = Write::Pending;
+}
+
+bool SettingsSaver::poll(uint32_t now) {
+  bool good = true;
+  // Wait until the brightness slider has been still for a second.
+  uint32_t rev = settings::revision();
+  if (rev != revision) {
+    revision = rev;
+    configSince = now;
+    configWrite = Write::Pending;
+  }
+  if (configWrite != Write::Idle && now - configSince >= (configWrite == Write::Retry ? 2000u : 1000u)) {
+    configSince = now;
+    good = saveConfig();
+    configWrite = good ? Write::Idle : Write::Retry;
+    Serial.println(good ? "[sd] config.txt saved" : "[sd] config save FAILED");
+  }
+  if (levelWrite == Write::Pending || (levelWrite == Write::Retry && now - levelAttempt >= 2000)) {
+    levelAttempt = now;
+    bool saved = saveLevel(level);
+    levelWrite = saved ? Write::Idle : Write::Retry;
+    Serial.println(saved ? "[sd] level reference saved" : "[sd] level save FAILED");
+    if (!saved) good = false;
+  }
+  return good;
+}
+
 }  // namespace storage

@@ -121,6 +121,40 @@ static void checkConfigRecovery() {
   assert(fs::file_size("incl/config.txt") > 0);
 }
 
+static void checkSettingsRetry() {
+  storage::SettingsSaver saver;
+  float first[9] = {1,0,0, 0,1,0, 0,0,1};
+  float second[9] = {0,1,0, -1,0,0, 0,0,1};
+  float disk[9];
+  const auto original = readText("incl/config.txt");
+  assert(settings::update("backlight=32"));
+  assert(saver.poll(0));
+  assert(settings::update("backlight=33"));
+  assert(saver.poll(500) && saver.poll(1499));
+  assert(readText("incl/config.txt") == original);
+  fs::rename("incl", "offline");
+  saver.queueLevel(first);
+  assert(!saver.poll(1500));
+  fs::rename("offline", "incl");
+  assert(saver.poll(3499));
+  assert(readText("incl/config.txt") == original && !storage::loadLevel(disk));
+  assert(saver.poll(3500));
+  assert(readText("incl/config.txt").find("backlight = 33\n") != std::string::npos);
+  assert(storage::loadLevel(disk) && disk[0] == 1);
+
+  fs::rename("incl", "offline");
+  assert(settings::update("backlight=34") && saver.poll(3600));
+  saver.queueLevel(first);
+  assert(!saver.poll(4600));
+  assert(settings::update("backlight=35") && saver.poll(4700));
+  saver.queueLevel(second);
+  fs::rename("offline", "incl");
+  assert(saver.poll(4800) && storage::loadLevel(disk) && disk[1] == 1);
+  assert(saver.poll(5700));
+  assert(readText("incl/config.txt").find("backlight = 35\n") != std::string::npos);
+  assert(saver.poll(6800) && storage::loadLevel(disk) && disk[1] == 1);
+}
+
 int main() {
   const auto cwd = fs::current_path();
   const auto dir = fs::temp_directory_path() / ("traildash-sd-" + std::to_string(getpid()));
@@ -130,6 +164,7 @@ int main() {
   checkRecovery();
   checkSaveTiming();
   checkConfigRecovery();
+  checkSettingsRetry();
   fs::current_path(cwd);
   fs::remove_all(dir);
   puts("storage tests passed");

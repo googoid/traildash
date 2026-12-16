@@ -58,6 +58,20 @@ void logClose();
 // Rewrite config.txt from cfg (settings changed in the phone app).
 bool saveConfig();
 
+// Owned by the SD task after boot. New settings or a new calibration supersede
+// any older version that is still waiting for the card.
+class SettingsSaver {
+ public:
+  void queueLevel(const float m[9]);
+  bool poll(uint32_t now);
+ private:
+  enum class Write { Idle, Pending, Retry };
+  float level[9]{};
+  Write levelWrite = Write::Idle, configWrite = Write::Idle;
+  uint32_t levelAttempt = 0;
+  uint32_t revision = 0, configSince = 0;
+};
+
 // Append text to /incl/<name> (rotated to <name>.old above maxBytes).
 bool appendText(const char* name, const char* text, size_t len, size_t maxBytes = 512 * 1024);
 
