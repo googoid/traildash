@@ -356,6 +356,10 @@ The project is under git (branch `main`). Work like this:
 - Generated files are ignored (`.pio`, preview `.bmp`/binary, Xcode `xcuserdata`); the preview
   PNGs, enclosure STEP/STL and renders are committed — regenerate and commit them with the change
   that affects them.
+- The enclosure STEP/STL files are stored with [Git LFS](https://git-lfs.com) (`.gitattributes`):
+  every rebuild rewrites about 10 MB, which would otherwise stay in the history for good. Install
+  it once (`brew install git-lfs`, then `git lfs install`) before cloning or committing them;
+  without it the files are small text pointers.
 
 ### Enclosure CAD tools
 
