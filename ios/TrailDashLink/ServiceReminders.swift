@@ -57,9 +57,38 @@ struct ServiceDue: Equatable {
     }
 }
 
+extension ServiceDue {
+    /// How much of the interval is used up, 0...1 (1: due or overdue): the further along of km and
+    /// time, as whichever comes first decides. nil when neither can be told.
+    static func progress(lastKm: Double?, intervalKm: Double?, currentKm: Double?,
+                         lastDate: Date?, dueDate: Date?, now: Date = .now) -> Double? {
+        var parts: [Double] = []
+        if let last = lastKm, let every = intervalKm, every > 0, let km = currentKm {
+            parts.append((km - last) / every)
+        }
+        if let last = lastDate, let due = dueDate, due > last {
+            parts.append(now.timeIntervalSince(last) / due.timeIntervalSince(last))
+        }
+        return parts.max().map { min(max($0, 0), 1) }
+    }
+}
+
 extension ServiceItem {
     func due(atKm km: Double?, now: Date = .now) -> ServiceDue {
         ServiceDue(dueKm: dueKm, dueDate: dueDate, currentKm: km, now: now)
+    }
+
+    func progress(atKm km: Double?, now: Date = .now) -> Double? {
+        ServiceDue.progress(lastKm: lastDoneKm, intervalKm: intervalKm, currentKm: km,
+                            lastDate: lastDoneDate, dueDate: dueDate, now: now)
+    }
+
+    /// "Every 7 500 km or 12 months"
+    var intervalText: String {
+        var parts: [String] = []
+        if let k = intervalKm { parts.append(Fmt.km(k)) }
+        if let m = intervalMonths { parts.append(m == 1 ? "month" : "\(m) months") }
+        return parts.isEmpty ? "" : "Every " + parts.joined(separator: " or ")
     }
 }
 

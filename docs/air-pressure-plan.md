@@ -91,7 +91,7 @@ millivolts, and the millivolts of each sensor. Raw voltages only.
   (`air_zero_*`, `air_gain_*` in config.txt). Zero is accepted from 6 psi below nominal to 4 above:
   air left in a bag only reads high.
 - `src/ble.h`: a characteristic with the live readings (read) and the three commands (write).
-- App: `AirCalibrationView`, opened from Device Settings, with live readings of both sides.
+- App: `AirCalibrationView`, opened from the Calibration page, with live readings of both sides.
 
 ### Display
 - `src/air.cpp`, `src/air.h` (new): check packets, work out the pressures, mark

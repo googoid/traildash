@@ -430,6 +430,12 @@ final class LinkManager: NSObject, ObservableObject {
     func loadDemoDevice() {
         demo = true
         configState = .ready
+        bleState = .connected
+        deviceName = "TrailDash"
+        pairingState = .paired
+        lastLocation = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 40.18, longitude: 44.51), altitude: 1000,
+                                  horizontalAccuracy: 4, verticalAccuracy: 6, course: 48, courseAccuracy: 2,
+                                  speed: 62 / 3.6, speedAccuracy: 0.3, timestamp: .now)
         lastOdometer = (248_890.4, Date().addingTimeInterval(-2 * 3600))   // not saved: demo only
         config = DeviceConfig(data: Data("""
             v=1\ncard=1\nsensor=1\nlevel=1\nleveling=0\nroll_warn=20\nroll_danger=30\npitch_warn=25
@@ -502,6 +508,9 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        #if DEBUG
+        if demo { return }   // the simulator has no Bluetooth: keep the pretend connection
+        #endif
         // The Bluetooth prompt (if any) is answered by now — safe to ask for location.
         requestLocationIfNeeded()
         switch central.state {

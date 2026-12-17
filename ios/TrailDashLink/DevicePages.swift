@@ -1,25 +1,78 @@
 import SwiftUI
+import CoreLocation
 
-/// TrailDash's own settings, live over Bluetooth. Every change applies on the device at
-/// once (no Save button, like iOS Settings) and is stored in config.txt on its SD card.
-struct DeviceSettingsView: View {
+/// The pages behind the TrailDash tab.
+enum DevicePage: String, Hashable, CaseIterable, Identifiable {
+    case display, trips, calibration, phone, advanced
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .display: "Display & Warnings"
+        case .trips: "Trips"
+        case .calibration: "Calibration"
+        case .phone: "Phone Link"
+        case .advanced: "Advanced"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .display: "exclamationmark.triangle"
+        case .trips: "road.lanes"
+        case .calibration: "level"
+        case .phone: "iphone"
+        case .advanced: "slider.horizontal.3"
+        }
+    }
+
+    @ViewBuilder var destination: some View {
+        switch self {
+        case .display: DisplayWarningsPage()
+        case .trips: TripsPage()
+        case .calibration: CalibrationPage()
+        case .phone: PhoneLinkPage()
+        case .advanced: AdvancedPage()
+        }
+    }
+}
+
+/// Bindings that read from the device config and write changes straight back to it.
+extension LinkManager {
+    func numberBinding(_ key: String, _ fallback: Double) -> Binding<Double> {
+        Binding(get: { self.config.number(key) ?? fallback },
+                set: { self.setConfig(key, DeviceConfig.format($0)) })
+    }
+
+    func boolBinding(_ key: String) -> Binding<Bool> {
+        Binding(get: { self.config.bool(key) }, set: { self.setConfig(key, DeviceConfig.format($0)) })
+    }
+
+    func stringBinding(_ key: String) -> Binding<String> {
+        Binding(get: { self.config.string(key) }, set: { self.setConfig(key, $0) })
+    }
+}
+
+/// A page of TrailDash's own settings, live over Bluetooth. Every change applies on the device
+/// at once (no Save button, like iOS Settings) and is stored in config.txt on its SD card.
+/// Errors are shown by the tab (DeviceView), whichever page is open.
+struct DeviceSettingsPage<Content: View>: View {
+    let page: DevicePage
+    @ViewBuilder let content: () -> Content
+
     @EnvironmentObject private var link: LinkManager
 
     var body: some View {
-        content
-            .navigationTitle("Device Settings")
+        state
+            .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if link.configSaving {
                     ToolbarItem(placement: .topBarTrailing) { ProgressView() }
                 }
             }
-            .alert("TrailDash", isPresented: errorShown) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(link.configError ?? "")
-            }
-            // fresh status (sensor, SD card, pairing) each time the screen opens
+            // fresh status (sensor, SD card, pairing) each time the page opens
             .task {
                 await link.reloadConfig()
                 await link.reloadPairing()
@@ -27,83 +80,91 @@ struct DeviceSettingsView: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private var state: some View {
         if link.pairingState == .locked {
             Form {
                 Section {
                     Label("This TrailDash is paired with another phone, so it ignores this one.", systemImage: "lock")
+                    NavigationLink("Pair in Phone Link", value: DevicePage.phone)
                 }
-                PairingSection()
             }
         } else if link.pairingState == .checking {
             ProgressView("Checking pairing…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            settings
+            switch link.configState {
+            case .unavailable:
+                ContentUnavailableView {
+                    Label("Not Connected", systemImage: "antenna.radiowaves.left.and.right.slash")
+                } description: {
+                    Text("Settings appear here as soon as TrailDash connects. Turn on the ignition and keep the phone nearby.")
+                }
+            case .loading:
+                ProgressView("Reading settings…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .unsupported:
+                ContentUnavailableView {
+                    Label("Firmware Update Needed", systemImage: "arrow.down.circle")
+                } description: {
+                    Text("This TrailDash firmware can't be configured from the app. Flash the latest firmware, or edit config.txt on its SD card.")
+                }
+            case .ready:
+                Form {
+                    cardWarning
+                    content()
+                }
+                .refreshable {
+                    await link.reloadConfig()
+                    await link.reloadPairing()
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private var settings: some View {
-        switch link.configState {
-        case .unavailable:
-            ContentUnavailableView {
-                Label("Not Connected", systemImage: "antenna.radiowaves.left.and.right.slash")
-            } description: {
-                Text("Settings appear here as soon as TrailDash connects. Turn on the ignition and keep the phone nearby.")
+    private var cardWarning: some View {
+        let config = link.config
+        if !config.hasCard || config.hadCardError {
+            Section {
+                Label {
+                    if !config.hasCard {
+                        Text("No SD card in TrailDash. Changes work now but are lost when it powers off.")
+                    } else {
+                        Text("TrailDash reported an SD card error since startup. Some changes or logs may be missing. Check the card and available space.")
+                    }
+                } icon: {
+                    Image(systemName: "sdcard").foregroundStyle(.orange)
+                }
+                .font(.subheadline)
             }
-        case .loading:
-            ProgressView("Reading settings…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .unsupported:
-            ContentUnavailableView {
-                Label("Firmware Update Needed", systemImage: "arrow.down.circle")
-            } description: {
-                Text("This TrailDash firmware can't be configured from the app. Flash the latest firmware, or edit config.txt on its SD card.")
-            }
-        case .ready:
-            SettingsForm()
         }
-    }
-
-    private var errorShown: Binding<Bool> {
-        Binding(get: { link.configError != nil }, set: { if !$0 { link.configError = nil } })
     }
 }
 
-// MARK: - Form
+// MARK: - Pages
 
-private struct SettingsForm: View {
+/// Brightness, the tilt warning angles with their alarm, and the rev gauge's red zone.
+struct DisplayWarningsPage: View {
     @EnvironmentObject private var link: LinkManager
     private typealias Key = DeviceConfig.Key
 
-    private var config: DeviceConfig { link.config }
-
     var body: some View {
-        Form {
-            if !config.hasCard || config.hadCardError {
-                Section {
-                    Label {
-                        if !config.hasCard {
-                            Text("No SD card in TrailDash. Changes work now but are lost when it powers off.")
-                        } else {
-                            Text("TrailDash reported an SD card error since startup. Some changes or logs may be missing. Check the card and available space.")
-                        }
-                    } icon: {
-                        Image(systemName: "sdcard").foregroundStyle(.orange)
-                    }
-                    .font(.subheadline)
+        DeviceSettingsPage(page: .display) {
+            let config = link.config
+            if config.has(Key.backlight) {
+                Section("Display") {
+                    BrightnessRow(value: link.numberBinding(Key.backlight, 85))
                 }
             }
 
             if config.has(Key.rollWarn) {
                 Section {
                     AngleZonesRow(title: "Roll", systemImage: "car.rear",
-                                  warn: number(Key.rollWarn, 20), danger: number(Key.rollDanger, 30))
+                                  warn: link.numberBinding(Key.rollWarn, 20), danger: link.numberBinding(Key.rollDanger, 30))
                     AngleZonesRow(title: "Pitch", systemImage: "car.side",
-                                  warn: number(Key.pitchWarn, 25), danger: number(Key.pitchDanger, 35))
+                                  warn: link.numberBinding(Key.pitchWarn, 25), danger: link.numberBinding(Key.pitchDanger, 35))
                     if config.has(Key.buzzer) {
-                        Toggle(isOn: bool(Key.buzzer)) {
+                        Toggle(isOn: link.boolBinding(Key.buzzer)) {
                             Label("Alarm Sound", systemImage: "speaker.wave.2")
                         }
                     }
@@ -114,15 +175,9 @@ private struct SettingsForm: View {
                 }
             }
 
-            if config.has(Key.backlight) {
-                Section("Display") {
-                    BrightnessRow(value: number(Key.backlight, 85))
-                }
-            }
-
             if config.has(Key.redline) {
                 Section {
-                    Stepper(value: number(Key.redline, 5000), in: 2000...6000, step: 250) {
+                    Stepper(value: link.numberBinding(Key.redline, 5000), in: 2000...6000, step: 250) {
                         HStack {
                             Label("Red Zone", systemImage: "gauge.with.dots.needle.67percent")
                             Spacer()
@@ -136,36 +191,36 @@ private struct SettingsForm: View {
                     Text("Rev Gauge")
                 }
             }
+        }
+    }
+}
 
-            if config.has(Key.fuel) {
-                Section {
-                    Picker(selection: string(Key.fuel)) {
-                        Text("LPG").tag("lpg")
-                        Text("Petrol").tag("petrol")
-                    } label: {
-                        Label("Fuel", systemImage: "fuelpump")
-                    }
-                } header: {
-                    Text("Fuel Use")
-                } footer: {
-                    Text("What the engine runs on. The fuel use on the engine screen is worked out from the airflow, and LPG burns more litres than petrol for the same air.")
-                }
-            }
+/// The odometer and what can be started again from zero.
+struct TripsPage: View {
+    @EnvironmentObject private var link: LinkManager
 
-            if let km = config.odometerKm {
+    var body: some View {
+        DeviceSettingsPage(page: .trips) {
+            if let km = link.config.odometerKm {
                 OdometerSection(km: km)
             }
+            ResetSection()
+        }
+    }
+}
+
+/// What is set up once: level, the car's speed correction, the air bag sensors, the sensor's axis.
+struct CalibrationPage: View {
+    @EnvironmentObject private var link: LinkManager
+    private typealias Key = DeviceConfig.Key
+
+    var body: some View {
+        DeviceSettingsPage(page: .calibration) {
+            let config = link.config
+            LevelSection()
 
             if config.has(Key.speedCorrection) {
                 SpeedCorrectionSection(percent: config.number(Key.speedCorrection) ?? 0)
-            }
-
-            if config.has(Key.log) {
-                DriveLogSection(enabled: bool(Key.log), interval: number(Key.logInterval, 1))
-            }
-
-            if config.has(Key.remoteForward) {
-                SensorSection(forward: string(Key.remoteForward))
             }
 
             if link.airSupported {
@@ -180,14 +235,42 @@ private struct SettingsForm: View {
                 }
             }
 
-            if config.has(Key.obdProbe) {
-                OBDSection(probe: bool(Key.obdProbe))
+            if config.has(Key.remoteForward) {
+                SensorSection(forward: link.stringBinding(Key.remoteForward))
+            }
+        }
+    }
+}
+
+/// Rarely touched: the fuel the engine runs on, logging, firmware.
+struct AdvancedPage: View {
+    @EnvironmentObject private var link: LinkManager
+    private typealias Key = DeviceConfig.Key
+
+    var body: some View {
+        DeviceSettingsPage(page: .advanced) {
+            let config = link.config
+            if config.has(Key.fuel) {
+                Section {
+                    Picker(selection: link.stringBinding(Key.fuel)) {
+                        Text("LPG").tag("lpg")
+                        Text("Petrol").tag("petrol")
+                    } label: {
+                        Label("Fuel", systemImage: "fuelpump")
+                    }
+                } header: {
+                    Text("Fuel Use")
+                } footer: {
+                    Text("What the engine runs on. The fuel use on the engine screen is worked out from the airflow, and LPG burns more litres than petrol for the same air.")
+                }
             }
 
-            ActionsSection()
+            if config.has(Key.log) {
+                DriveLogSection(enabled: link.boolBinding(Key.log), interval: link.numberBinding(Key.logInterval, 1))
+            }
 
-            if link.pairingState != .unsupported {
-                PairingSection()
+            if config.has(Key.obdProbe) {
+                OBDSection(probe: link.boolBinding(Key.obdProbe))
             }
 
             if let firmware = config.firmware {
@@ -196,25 +279,83 @@ private struct SettingsForm: View {
                 }
             }
         }
-        .refreshable {
-            await link.reloadConfig()
-            await link.reloadPairing()
+    }
+}
+
+/// The phone's side of the link: what it sends, its permissions, pairing, and the connection
+/// itself. Works without TrailDash connected.
+struct PhoneLinkPage: View {
+    @EnvironmentObject private var link: LinkManager
+    @State private var confirmForget = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Send Speed to TrailDash", isOn: $link.enabled)
+            } footer: {
+                Text("GPS runs only while TrailDash is connected, also with the phone locked. When the car powers up, iOS wakes the app and it reconnects by itself.")
+            }
+
+            Section {
+                Toggle("Restart After Swipe-away", isOn: $link.relaunchAfterSwipe)
+            } footer: {
+                Text("iOS won't reopen a swiped-away app for Bluetooth. This option lets it reopen after you drive a few hundred metres, using low-power location. The location arrow then stays on all the time.")
+            }
+
+            Section {
+                LabeledContent("Permission") {
+                    Text(authText).foregroundStyle(authOK ? Color.secondary : .orange)
+                }
+                if link.locationAuth == .notDetermined {
+                    Button("Allow Location") { link.requestLocationIfNeeded() }
+                }
+                if link.locationAuth != .authorizedAlways && link.locationAuth != .notDetermined {
+                    Button("Open Settings") { DeviceView.openSettings() }
+                }
+            } header: {
+                Text("Location")
+            } footer: {
+                if link.locationAuth != .authorizedAlways {
+                    Text("Set Location to **Always**: needed to start GPS when TrailDash connects while the phone is locked.")
+                }
+            }
+
+            if link.pairingState != .unsupported {
+                PairingSection()
+            }
+
+            Section {
+                LabeledContent("Bluetooth", value: link.bleState.rawValue)
+                if let name = link.deviceName { LabeledContent("Device", value: name) }
+                LabeledContent("Packets Sent", value: "\(link.packetsSent)")
+                if let loc = link.lastLocation {
+                    LabeledContent("GPS Accuracy", value: String(format: "± %.0f m", loc.horizontalAccuracy))
+                    if loc.speedAccuracy >= 0 {
+                        LabeledContent("Speed Accuracy", value: String(format: "± %.1f km/h", loc.speedAccuracy * 3.6))
+                    }
+                }
+                if link.hasRememberedDevice {
+                    Button("Forget Device…", role: .destructive) { confirmForget = true }
+                }
+            } header: {
+                Text("Connection")
+            }
+        }
+        .navigationTitle(DevicePage.phone.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await link.reloadPairing() }
+        .confirmationDialog("Forget this TrailDash?", isPresented: $confirmForget, titleVisibility: .visible) {
+            Button("Forget Device", role: .destructive) { link.forgetDevice() }
+        } message: {
+            Text("The app disconnects and then connects to the first TrailDash it finds. The pairing is kept.")
         }
     }
 
-    // Bindings read from the device config and write changes straight back to it.
-    private func number(_ key: String, _ fallback: Double) -> Binding<Double> {
-        Binding(get: { link.config.number(key) ?? fallback },
-                set: { link.setConfig(key, DeviceConfig.format($0)) })
+    private var authOK: Bool {
+        link.locationAuth == .authorizedWhenInUse || link.locationAuth == .authorizedAlways
     }
 
-    private func bool(_ key: String) -> Binding<Bool> {
-        Binding(get: { link.config.bool(key) }, set: { link.setConfig(key, DeviceConfig.format($0)) })
-    }
-
-    private func string(_ key: String) -> Binding<String> {
-        Binding(get: { link.config.string(key) }, set: { link.setConfig(key, $0) })
-    }
+    private var authText: String { DeviceView.locationText(link.locationAuth) }
 }
 
 // MARK: - Tilt warnings
@@ -278,7 +419,7 @@ private struct ZoneBar: View {
 
 // MARK: - Display
 
-private struct BrightnessRow: View {
+struct BrightnessRow: View {
     @Binding var value: Double
 
     var body: some View {
@@ -368,7 +509,7 @@ private struct SensorSection: View {
     }
 }
 
-// MARK: - Speed correction
+// MARK: - Odometer and speed correction
 
 /// TrailDash's own odometer (the car's isn't used): counts from the car's (corrected) speed and
 /// gives fill-ups their km. Settable, to add a drive it missed.
@@ -540,82 +681,50 @@ private struct PairingSection: View {
     }
 }
 
-// MARK: - Actions
+// MARK: - Level
 
-private struct ActionsSection: View {
+/// Set Level: tells the device "this is flat", then follows it until it has finished.
+private struct LevelSection: View {
     @EnvironmentObject private var link: LinkManager
 
-    private enum Confirm: Identifiable {
-        case level, peaks, trip, tripB
-        var id: Self { self }
-    }
-    private enum LevelPhase { case idle, leveling, done }
+    private enum Phase { case idle, leveling, done }
 
-    @State private var confirm: Confirm?
-    @State private var levelPhase = LevelPhase.idle
+    @State private var confirm = false
+    @State private var phase = Phase.idle
     @State private var successes = 0   // drives the success haptic
 
     var body: some View {
         Section {
-            Button { confirm = .level } label: {
+            Button { confirm = true } label: {
                 HStack {
                     Label("Set Level", systemImage: "level")
                     Spacer()
-                    levelStatus
+                    status
                 }
             }
-            .disabled(levelPhase == .leveling || link.config.leveling || !link.config.sensorLive)
-
-            Button(role: .destructive) { confirm = .peaks } label: {
-                Label("Reset Peak Angles", systemImage: "arrow.counterclockwise")
-            }
-            Button(role: .destructive) { confirm = .trip } label: {
-                Label("Reset Trip and Max Speed", systemImage: "road.lanes")
-            }
-            Button(role: .destructive) { confirm = .tripB } label: {
-                Label("Reset Trip B and Average Fuel", systemImage: "fuelpump")
-            }
+            .disabled(phase == .leveling || link.config.leveling || !link.config.sensorLive)
         } header: {
-            Text("Calibrate and Reset")
+            Text("Level")
         } footer: {
             if !link.config.sensorLive {
                 Text("Set Level needs the remote sensor connected.")
             } else if !link.config.levelSet {
                 Text("Level isn't set yet: park on flat ground and tap Set Level.")
+            } else {
+                Text("The angles TrailDash shows are measured from the level set here.")
             }
         }
-        .confirmationDialog(title, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-                            titleVisibility: .visible, presenting: confirm) { what in
-            switch what {
-            case .level: Button("Set Level") { setLevel() }
-            case .peaks: Button("Reset Peaks", role: .destructive) { run(.resetPeaks) }
-            case .trip: Button("Reset Trip", role: .destructive) { run(.resetTrip) }
-            case .tripB: Button("Reset Trip B", role: .destructive) { run(.resetTripB) }
-            }
-        } message: { what in
-            switch what {
-            case .level: Text("Park on flat, level ground. The car must stay still for a few seconds.")
-            case .peaks: Text("The highest roll and pitch angles are cleared.")
-            case .trip: Text("Trip distance and max speed start again from zero. Trip B is kept.")
-            case .tripB: Text("Trip B and the average fuel use start again from zero.")
-            }
+        .confirmationDialog("Set level now?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Set Level") { setLevel() }
+        } message: {
+            Text("Park on flat, level ground. The car must stay still for a few seconds.")
         }
         .sensoryFeedback(.success, trigger: successes)
     }
 
-    private var title: String {
-        switch confirm {
-        case .level: "Set level now?"
-        case .peaks: "Reset peak angles?"
-        case .trip: "Reset trip?"
-        case .tripB: "Reset trip B?"
-        case nil: ""
-        }
-    }
-
     @ViewBuilder
-    private var levelStatus: some View {
-        switch levelPhase {
+    private var status: some View {
+        switch phase {
         case .leveling:
             HStack(spacing: 6) {
                 ProgressView()
@@ -631,6 +740,88 @@ private struct ActionsSection: View {
         }
     }
 
+    /// Start levelling, then follow it through the device status until it's finished
+    /// (it averages the sensor for about a second).
+    private func setLevel() {
+        Task {
+            do {
+                withAnimation { phase = .leveling }
+                try await link.perform(.setLevel)
+                var attempt = LevelAttempt()
+                let deadline = ContinuousClock.now + .seconds(10)
+                while true {
+                    try await Task.sleep(for: .milliseconds(300))
+                    let status = await link.reloadConfig()
+                    if try attempt.finished(status, expired: ContinuousClock.now >= deadline) { break }
+                }
+                withAnimation { phase = .done }
+                successes += 1
+                try await Task.sleep(for: .seconds(3))
+                withAnimation { phase = .idle }
+            } catch {
+                withAnimation { phase = .idle }
+                if !(error is CancellationError) { link.configError = error.localizedDescription }
+            }
+        }
+    }
+}
+
+// MARK: - Resets
+
+/// What starts again from zero. Each asks first.
+private struct ResetSection: View {
+    @EnvironmentObject private var link: LinkManager
+
+    private enum Confirm: Identifiable {
+        case peaks, trip, tripB
+        var id: Self { self }
+    }
+
+    @State private var confirm: Confirm?
+    @State private var successes = 0   // drives the success haptic
+
+    var body: some View {
+        Section {
+            Button { confirm = .trip } label: {
+                Label("Reset Trip and Max Speed", systemImage: "arrow.counterclockwise")
+            }
+            Button { confirm = .tripB } label: {
+                Label("Reset Trip B and Average Fuel", systemImage: "fuelpump")
+            }
+            Button { confirm = .peaks } label: {
+                Label("Reset Peak Angles", systemImage: "angle")
+            }
+        } header: {
+            Text("Reset")
+        } footer: {
+            Text("Each one asks before it resets.")
+        }
+        .confirmationDialog(title, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
+                            titleVisibility: .visible, presenting: confirm) { what in
+            switch what {
+            case .peaks: Button("Reset Peaks", role: .destructive) { run(.resetPeaks) }
+            case .trip: Button("Reset Trip", role: .destructive) { run(.resetTrip) }
+            case .tripB: Button("Reset Trip B", role: .destructive) { run(.resetTripB) }
+            }
+        } message: { what in
+            switch what {
+            case .peaks: Text("The highest roll and pitch angles are cleared.")
+            case .trip: Text("Trip distance and max speed start again from zero. Trip B is kept.")
+            case .tripB: Text("Trip B and the average fuel use start again from zero.")
+            }
+        }
+        .sensoryFeedback(.success, trigger: successes)
+    }
+
+    private var title: String {
+        switch confirm {
+        case .peaks: "Reset peak angles?"
+        case .trip: "Reset trip?"
+        case .tripB: "Reset trip B?"
+        case nil: ""
+        }
+    }
+
     private func run(_ command: DeviceCommand) {
         Task {
             do {
@@ -641,38 +832,12 @@ private struct ActionsSection: View {
             }
         }
     }
-
-    /// Start levelling, then follow it through the device status until it's finished
-    /// (it averages the sensor for about a second).
-    private func setLevel() {
-        Task {
-            do {
-                withAnimation { levelPhase = .leveling }
-                try await link.perform(.setLevel)
-                var attempt = LevelAttempt()
-                let deadline = ContinuousClock.now + .seconds(10)
-                while true {
-                    try await Task.sleep(for: .milliseconds(300))
-                    let status = await link.reloadConfig()
-                    if try attempt.finished(status, expired: ContinuousClock.now >= deadline) { break }
-                }
-                withAnimation { levelPhase = .done }
-                successes += 1
-                try await Task.sleep(for: .seconds(3))
-                withAnimation { levelPhase = .idle }
-            } catch {
-                withAnimation { levelPhase = .idle }
-                if !(error is CancellationError) { link.configError = error.localizedDescription }
-            }
-        }
-    }
-
 }
 
 #if DEBUG
 #Preview {
     LinkManager.shared.loadDemoDevice()
-    return NavigationStack { DeviceSettingsView() }
+    return DeviceView()
         .environmentObject(LinkManager.shared)
         .preferredColorScheme(.dark)
 }

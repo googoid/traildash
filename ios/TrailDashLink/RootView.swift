@@ -1,18 +1,19 @@
 import SwiftUI
 import SwiftData
 
-/// Two tabs: the TrailDash link (GPS, device settings) and the car log (fuel & costs).
+/// Three tabs: the car log (fuel & costs), the service reminders, and the TrailDash itself
+/// (link status, GPS, device settings).
 struct RootView: View {
-    enum Tab: String { case link, fuel }
+    enum Tab: String { case fuel, service, link }
 
-    /// Opens on the tab last used: at the pump that's Fuel & Costs.
-    @AppStorage("tab") private var tab = Tab.link
+    /// Opens on the tab last used: at the pump that's Fuel.
+    @AppStorage("tab") private var tab = Tab.fuel
     @EnvironmentObject private var link: LinkManager
     @Environment(\.modelContext) private var context
     @Query private var services: [ServiceItem]
     @Query(sort: \FillUp.date, order: .reverse) private var fills: [FillUp]
 
-    /// Service items due soon or overdue: the tab's badge.
+    /// Service items due soon or overdue: the Service tab's badge.
     private var dueCount: Int {
         let km = CarLog.currentKm(odometer: link.lastOdometer?.km, fills: fills)
         return services.filter { $0.due(atKm: km).status >= .soon }.count
@@ -20,19 +21,25 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            ContentView()
-                .tabItem { Label("Link", systemImage: "dot.radiowaves.left.and.right") }
-                .tag(Tab.link)
             FuelView()
-                .tabItem { Label("Fuel & Costs", systemImage: "fuelpump") }
+                .tabItem { Label("Fuel", systemImage: "fuelpump") }
                 .tag(Tab.fuel)
+            ServiceView()
+                .tabItem { Label("Service", systemImage: "wrench.and.screwdriver") }
+                .tag(Tab.service)
                 .badge(dueCount)
+            DeviceView()
+                .tabItem { Label("TrailDash", systemImage: "gauge.with.needle") }
+                .tag(Tab.link)
         }
         // Date reminders follow edits made on another device (iCloud) once the app opens here.
         .task { ServiceReminders.rescheduleAll(in: context) }
         #if DEBUG
         .onAppear {
-            if ProcessInfo.processInfo.arguments.contains("-fuelTab") { tab = .fuel }
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-fuelTab") { tab = .fuel }
+            if args.contains("-serviceTab") { tab = .service }
+            if args.contains("-deviceTab") { tab = .link }
         }
         #endif
     }

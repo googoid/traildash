@@ -1,5 +1,4 @@
 import SwiftUI
-import SwiftData
 import Charts
 
 /// A chart series: gas, or one of the expense categories. Colours follow the series (never
@@ -24,6 +23,8 @@ enum CostSeries {
 /// Last six months of car costs, stacked by series. Tap a month for its breakdown.
 struct CostChart: View {
     let totals: [CostStats.MonthTotal]
+    /// Inside another card: no padding or background of its own.
+    var embedded = false
     @State private var selected: Date?
 
     var body: some View {
@@ -53,8 +54,8 @@ struct CostChart: View {
             .chartXSelection(value: $selected)
             .frame(height: 180)
         }
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        .padding(embedded ? 0 : 12)
+        .background(embedded ? Color.clear : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var seriesPresent: [String] {
@@ -91,60 +92,3 @@ struct CostChart: View {
     }
 }
 
-
-/// Every cost other than gas, newest first.
-struct CostsListView: View {
-    @Environment(\.modelContext) private var context
-    @Query(sort: \Expense.date, order: .reverse) private var expenses: [Expense]
-    @State private var adding = false
-    @State private var editing: Expense?
-
-    var body: some View {
-        List {
-            if expenses.isEmpty {
-                ContentUnavailableView("No Costs Yet", systemImage: "wrench.and.screwdriver",
-                                       description: Text("Services, repairs, parts, insurance, washes: anything but gas."))
-            }
-            ForEach(expenses) { e in
-                Button { editing = e } label: { ExpenseRow(expense: e) }
-                    .foregroundStyle(.primary)
-            }
-            .onDelete { offsets in
-                for i in offsets { context.delete(expenses[i]) }
-                try? context.save()
-            }
-        }
-        .navigationTitle("Costs")
-        .toolbar {
-            Button { adding = true } label: { Label("Add Cost", systemImage: "plus") }
-        }
-        .sheet(isPresented: $adding) { ExpenseForm(expense: nil) }
-        .sheet(item: $editing) { ExpenseForm(expense: $0) }
-    }
-}
-
-struct ExpenseRow: View {
-    let expense: Expense
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Image(systemName: expense.category.systemImage)
-                .foregroundStyle(CostSeries.color(expense.categoryRaw))
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(expense.note.isEmpty ? expense.category.title : expense.note).lineLimit(1)
-                Text(details).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text(Fmt.amd(expense.amountAMD)).monospacedDigit()
-        }
-        .contentShape(Rectangle())
-    }
-
-    private var details: String {
-        var parts = [expense.date.formatted(.dateTime.day().month(.abbreviated).year())]
-        if !expense.note.isEmpty { parts.append(expense.category.title) }
-        if let k = expense.odometerKm { parts.append(Fmt.km(k)) }
-        return parts.joined(separator: " · ")
-    }
-}

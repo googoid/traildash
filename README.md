@@ -89,7 +89,7 @@ close that:
 
 1. With the tilt sensor and the air pressure board powered and connected, hold the **air bag screen**
    for 2 s (or the BOOT button on that screen). The display shows **PAIRING OPEN 60 S**.
-2. Within that minute, tap *TrailDash Link → Device Settings → Pair This Phone*.
+2. Within that minute, tap *TrailDash Link → TrailDash tab → Phone Link → Pair This Phone*.
 
 The display confirms with **PHONE PAIRED**, **TILT SENSOR PAIRED** and **AIR SENSOR PAIRED**. From then on
 
@@ -132,43 +132,55 @@ Then run it on the iPhone and allow Location and Bluetooth.
   (blue = cold, amber from 105 °C, red from 110 °C), voltage (PID 0x42, if the car has it), fuel use now (L/100 km, or L/h
   when standing) and the average since trip B was reset, plus intake temperature and engine load.
   Fuel use is calculated from the mass airflow sensor (air ÷ air/fuel ratio): right at cruise, low
-  under full throttle. Set the fuel in the app (*Device Settings → Fuel Use*) or `fuel` in
+  under full throttle. Set the fuel in the app (*TrailDash → Advanced → Fuel Use*) or `fuel` in
   config.txt: `lpg` (default: air ÷ 15.5, 530 g/L) or `petrol` (air ÷ 14.7, 745 g/L). An LPG car's
   minutes on petrol while warming up then read a little high.
 - The **speed check** screen shows the car's (OBD) and the phone's GPS speed side by side, the
   difference now, and the average difference over the distance driven with both above 20 km/h
   (GPS lags about a second, which averages out). That is the speedometer / tyre-size error.
   It also shows the **speed correction** that would cancel it ("SET SPEED CORRECTION +8.7 %"):
-  enter that in the app (*Device Settings → Car Speed*, or `speed_correction` in config.txt). The
+  enter that in the app (*TrailDash → Calibration → Car Speed*, or `speed_correction` in config.txt). The
   car's speed is then multiplied by 1 + correction / 100 everywhere: speed screen, trip, max, fuel
   use, and the car side of the speed check (its label shows the correction in use).
 - GPS runs only while TrailDash is connected. Set Location to **Always** so GPS can start
   when the device connects while the phone is locked.
-- iOS doesn't reopen a swiped-away app for Bluetooth. The in-app option *Restart after swipe-away*
+- iOS doesn't reopen a swiped-away app for Bluetooth. The in-app option *Restart After Swipe-away* (*TrailDash → Phone Link*)
   covers that with low-power location monitoring (the location arrow then stays on).
 - With a free Apple ID the app must be re-installed from Xcode every 7 days.
 
-### Device settings in the app
+### The TrailDash tab: status and device settings
 
-*TrailDash Link → Device Settings* (while TrailDash is connected) changes the `config.txt`
-settings live: warning/danger angles, alarm sound, brightness (the screen follows the slider), rev
-gauge red zone, fuel (LPG / petrol), car speed correction, drive log on/off + interval, remote IMU
-forward axis and OBD probe.
+The app has three tabs: **Fuel**, **Service** and **TrailDash**. The TrailDash tab starts with a
+status card: connected or searching, the speed and heading being sent, and, when something is in
+the way (Bluetooth off, Location not set to Always, TrailDash paired with another phone), that one
+problem with the button that fixes it. Below it are the brightness slider (the screen follows it)
+and five pages; with TrailDash connected each row shows its current values:
+
+- **Display & Warnings**: brightness, warning/danger angles, alarm sound, rev gauge red zone.
+- **Trips**: the odometer, and **Reset trip** (A + max speed), **Reset trip B** (+ average fuel)
+  and **Reset peaks**; each asks first.
+- **Calibration**: **Set level**, car speed correction, air bag sensors, remote IMU forward axis.
+- **Phone Link**: send speed on/off, restart after swipe-away, the Location permission, pairing,
+  connection details and *Forget Device*. This page also works without TrailDash connected.
+- **Advanced**: fuel (LPG / petrol), drive log on/off + interval, OBD probe, firmware revision.
+
+The device pages change the `config.txt` settings live.
 **Odometer**: TrailDash counts a total km that is never reset (from the car's corrected speed, kept in
-the state file); it starts at 0 and the car's own odometer isn't used. *Distance → Correct Odometer*
+the state file); it starts at 0 and the car's own odometer isn't used. *Trips → Correct Odometer*
 sets it, e.g. to add a drive TrailDash missed. The
 app remembers the last value it read, for logging fill-ups with the ignition off. Drives without
 TrailDash running aren't counted.
 Changes apply at once and are written to `config.txt` a second after the last one (without an SD
-card they last until power-off). It also has **Set level**, **Reset peaks**, **Reset trip** (A + max speed) and **Reset trip B** (+ average fuel).
+card they last until power-off).
 Only the OBD probe needs a restart; a new forward axis needs *Set level* again.
-Debug builds started with the launch argument `-demoDevice` show the screen with a pretend device.
+Debug builds started with the launch argument `-demoDevice` show the app with a pretend, connected
+device; `-deviceTab` opens this tab and `-page display|trips|calibration|phone|advanced` one of its pages.
 
 Protocol (service/characteristic UUIDs, 10-byte packet, settings text, action bytes) is documented in `src/ble.h`.
 
-### Fuel & Costs (car log)
+### Fuel and Service tabs (car log)
 
-The app's second tab logs LPG fill-ups: tap **Fill-up**, type the litres and the total paid (AMD); the
+The **Fuel** tab logs LPG fill-ups: tap **Fill-up**, type the litres and the total paid (AMD); the
 km are filled in from TrailDash's odometer (re-read every minute while connected, so it is current at
 the pump with the ignition off) and can be corrected. It shows the long-term consumption (all litres
 after the first fill-up ÷ km from the first to the last one; the pumps don't stop at the same level
@@ -179,20 +191,25 @@ knows within 300 m (the menu next to the name lists the others); type it once wh
 none, and the next fill-up there gets it.
 
 **Cost** logs anything else (service, LPG system, repair, parts, insurance, wash, other) with an
-optional km. **All Costs** shows the running cost per km (gas burnt plus every other cost since the
-first fill-up, over the km logged), this year's total and a six-month chart by category; *Other Costs*
-lists them. **Service** reminders repeat every so many km and/or months, whichever comes first
-(presets for the usual items, intervals to check against the car's and the LPG installer's). Date
-reminders are local notifications two weeks ahead and on the day; km reminders fire when TrailDash's
-odometer, read during a drive, comes within 500 km of the due km — the app runs in the background
-then, so the phone can stay locked. Due or overdue items badge the tab. Swipe a reminder right (or
-*Mark Done…*) when it is done: that restarts its interval and, with a cost, adds it to the costs.
-The share button exports the whole log as one CSV (fill-ups and costs in the same columns: date,
-type, km, litres, AMD, AMD/L, category, station, coordinates, note), for Numbers or Google Sheets.
+optional km. **All Costs** shows this year's total, the running cost per km (gas burnt plus every
+other cost since the first fill-up, over the km logged) and a six-month chart by category. **Recent**
+lists the last three entries; *See All* opens the **History**: fill-ups and costs in one timeline,
+month by month with each month's total, filtered to all, fill-ups or costs. Its share button exports
+the whole log as one CSV (fill-ups and costs in the same columns: date, type, km, litres, AMD, AMD/L,
+category, station, coordinates, note), for Numbers or Google Sheets.
+
+The **Service** tab holds the reminders: they repeat every so many km and/or months, whichever comes
+first (presets for the usual items, intervals to check against the car's and the LPG installer's).
+Those due within 500 km or two weeks, or overdue, are listed first under *Needs Attention* with a
+**Done** button, and badge the tab; every reminder has a bar showing how far through its interval it
+is. Date reminders are local notifications two weeks ahead and on the day; km reminders fire when
+TrailDash's odometer, read during a drive, comes within 500 km of the due km — the app runs in the
+background then, so the phone can stay locked. *Done* (also a swipe right, or *Mark Done…* in the
+reminder) restarts the interval and, with a cost, adds it to the costs.
 
 The log is stored with SwiftData and synced through the user's private iCloud database (container
 `iCloud.<bundle ID>`, registered by automatic signing). Debug launch arguments: `-fuelTab`,
-`-fillUpForm`, `-costForm`, `-serviceForm` (with `-demoDevice`: sample data).
+`-serviceTab`, `-history`, `-fillUpForm`, `-costForm`, `-serviceForm` (with `-demoDevice`: sample data).
 
 ## EcoFlow Delta 2 — power screen
 
@@ -296,7 +313,7 @@ Without a card reader, over USB serial: `s` lists the files, `o` prints the end 
 
 The firmware reports the git revision it was built from (`3016e4e`, or `3016e4e-dirty` with uncommitted
 changes): in the first serial line after power-up, at each power-up in `/incl/obd.txt`, and at the
-bottom of the app's Device Settings.
+bottom of the app's *TrailDash → Advanced* page.
 
 ## How it works
 

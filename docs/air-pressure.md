@@ -26,7 +26,7 @@ cd air && pio run -t upload
 The XIAO only sends voltages. TrailDash works out the pressures and keeps the calibration in `config.txt`,
 so it needs an SD card, and the XIAO never has to be reflashed or opened for it.
 
-**Calibrate in the iPhone app**: *Device Settings → Calibrate Sensors*, with the ignition on. Tap a side, then:
+**Calibrate in the iPhone app**: *TrailDash → Calibration → Calibrate Sensors*, with the ignition on. Tap a side, then:
 
 1. **Zero:** let all the air out of that bag, leave its valve open and tap *Set to Zero*. Refused if the sensor
    reads more than 4 psi above or 6 psi below its nominal zero.

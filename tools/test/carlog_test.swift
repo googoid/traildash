@@ -129,6 +129,15 @@ struct CarLogTest {
         let both = Due(kmLeft: -300, daysLeft: 5).text
         precondition(both.hasSuffix("km overdue · in 5 days") && both.hasPrefix("300"), both)
 
+        // how far through the interval: the further along of km and time, kept within 0...1
+        precondition(Due.progress(lastKm: nil, intervalKm: nil, currentKm: 1, lastDate: nil, dueDate: nil) == nil)
+        precondition(Due.progress(lastKm: 1000, intervalKm: 10000, currentKm: nil, lastDate: nil, dueDate: nil) == nil)
+        precondition(near(Due.progress(lastKm: 1000, intervalKm: 10000, currentKm: 3500, lastDate: nil, dueDate: nil), 0.25))
+        precondition(Due.progress(lastKm: 1000, intervalKm: 10000, currentKm: 12000, lastDate: nil, dueDate: nil) == 1)
+        precondition(Due.progress(lastKm: 1000, intervalKm: 10000, currentKm: 500, lastDate: nil, dueDate: nil) == 0)
+        precondition(near(Due.progress(lastKm: 1000, intervalKm: 10000, currentKm: 2000, lastDate: day(2026, 1, 1),
+                                       dueDate: day(2026, 1, 11), now: day(2026, 1, 6)), 0.5))
+
         // the km "now": the device's odometer, or a later one typed in at the last fill-up
         precondition(CarLog.currentKm(odometer: nil, fills: []) == nil)
         precondition(CarLog.currentKm(odometer: 1200, fills: []) == 1200)
