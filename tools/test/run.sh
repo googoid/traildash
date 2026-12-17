@@ -19,6 +19,8 @@ c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
   src/settings.cpp src/air.cpp tools/test/air_test.cpp -o .pio/test/air_test
 .pio/test/air_test
+c++ -std=c++17 -O2 -Wall -Isrc src/trip.cpp tools/test/trip_test.cpp -o .pio/test/trip_test
+.pio/test/trip_test
 if command -v swiftc >/dev/null; then
   swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/DeviceConfig.swift \
     ios/TrailDashLink/AirStatus.swift tools/test/level_test.swift -o .pio/test/level_test

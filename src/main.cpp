@@ -29,6 +29,7 @@
 #include "remote.h"
 #include "settings.h"
 #include "storage.h"
+#include "trip.h"
 
 // ------------------------------------------------------------------ shared state
 struct Shared {
@@ -64,7 +65,7 @@ struct Shared {
   volatile double fuelL = 0, fuelKm = 0;  // since trip B reset (average consumption)
   // speed comparison: both sources separately, distances while both were live and moving
   volatile float obdKmh = -1, gpsKmh = -1;
-  volatile float cmpObdKm = 0, cmpGpsKm = 0;
+  volatile double cmpObdKm = 0, cmpGpsKm = 0;
 };
 static Shared sh;
 static storage::StateSaver stateSaver;
@@ -101,6 +102,20 @@ static void changeScreen(int dir) {
 }
 static void nextScreen() { changeScreen(1); }
 
+// The trip and fuel sums live in `sh` (the render and SD tasks read them); only the sensor
+// task changes them.
+static trip::Totals totals() {
+  trip::Totals t;
+  t.tripKm = sh.tripKm; t.tripBKm = sh.tripBKm; t.odoKm = sh.odoKm; t.maxKmh = sh.maxKmh;
+  t.fuelL = sh.fuelL; t.fuelKm = sh.fuelKm;
+  t.cmpObdKm = sh.cmpObdKm; t.cmpGpsKm = sh.cmpGpsKm;
+  return t;
+}
+static void setTotals(const trip::Totals& t) {
+  sh.tripKm = t.tripKm; sh.tripBKm = t.tripBKm; sh.odoKm = t.odoKm; sh.maxKmh = t.maxKmh;
+  sh.fuelL = t.fuelL; sh.fuelKm = t.fuelKm;
+  sh.cmpObdKm = t.cmpObdKm; sh.cmpGpsKm = t.cmpGpsKm;
+}
 static void startLevel() {
   if (sh.leveling) return;
   if (!sh.sensorOk) { showToast("NO SENSOR"); return; }
@@ -184,6 +199,7 @@ static void sensorTask(void*) {
   bool live = false;
   ImuSample batch[MAX_BATCH];
   Attitude a = tilt::attitude();
+  trip::Computer tripComputer;
 
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(4));   // 250 Hz
@@ -265,76 +281,55 @@ static void sensorTask(void*) {
       float navDt = (now - lastNavMs) * 1e-3f;
       lastNavMs = now;
       obd::Data od = obd::latest();
-      bool obdSpeed = od.state == obd::OBD_LIVE && obd::fresh(od.speedMs, NAV_STALE_MS);
+      const bool obdLive = od.state == obd::OBD_LIVE;
+      bool obdSpeed = obdLive && obd::fresh(od.speedMs, NAV_STALE_MS);
       sh.obdNote = od.state == obd::OBD_CAN_FAILED ? "CAN FAILED"
                  : od.state == obd::OBD_BUS_ERROR  ? "CAN BUS ERROR"
                  : od.state == obd::OBD_INIT       ? "OBD STARTING"
                  : od.state == obd::OBD_NO_ECU     ? "OBD NO ANSWER"
                  : od.state == obd::OBD_LISTEN     ? "CAN LISTEN"
-                 : od.state == obd::OBD_LIVE && !obdSpeed ? "OBD NO SPEED" : nullptr;
-      if (obdSpeed) sh.nav = NAV_OBD;
-      else if (!blelink::connected()) sh.nav = NAV_NO_PHONE;
-      else sh.nav = fresh && f.speedValid ? NAV_LIVE : NAV_NO_FIX;
-      // the car's speed, corrected (speedometer / tyre size error, measured on the speed check screen)
-      const float carKmh = od.speedKmh * (1.f + cfg.speedCorrPct * 0.01f);
-      // the tilt filter takes accelerating / braking out of the pitch (OBD: faster and steadier than GPS)
-      if (obdSpeed) tilt::setSpeed(carKmh / 3.6f, od.speedMs, 0);
-      else if (fresh && f.speedValid) tilt::setSpeed(f.speedMs, f.rxMs, 1);
-      if (sh.nav == NAV_OBD) {
-        // the car's own speed: no GPS jitter, works in tunnels
-        float kmh = carKmh;
-        sh.speedKmh = kmh;
-        const double km = kmh * navDt / 3600.;
-        sh.tripKm += km;
-        sh.tripBKm += km;
-        sh.odoKm += km;
-        if (kmh > sh.maxKmh) sh.maxKmh = kmh;
-      } else if (sh.nav == NAV_LIVE) {
-        float kmh = f.speedMs * 3.6f;
-        if (kmh < TRIP_MIN_KMH) kmh = 0;
-        sh.speedKmh = kmh;   // shown, but trips and max count the car's speed only
-      } else {
-        sh.speedKmh = -1;
-      }
-      // speed comparison (car vs GPS)
+                 : obdLive && !obdSpeed ? "OBD NO SPEED" : nullptr;
+
+      // shown speed, trips, fuel use and the car-vs-GPS comparison (trip.cpp)
       {
-        bool gpsOk = blelink::connected() && fresh && f.speedValid;
-        sh.obdKmh = obdSpeed ? carKmh : -1;
-        sh.gpsKmh = gpsOk ? (f.speedMs * 3.6f < TRIP_MIN_KMH ? 0 : f.speedMs * 3.6f) : -1;
-        bool accurate = f.speedAccMs >= 0 && f.speedAccMs * 3.6f < MAX_SPEED_ACC_KMH;
-        if (obdSpeed && gpsOk && accurate && od.speedKmh >= CMP_MIN_KMH) {
-          // distances, not instant ratios: GPS lags ~1 s, which averages out over a drive.
-          // Uncorrected, so the suggested correction doesn't depend on the one set now.
-          sh.cmpObdKm += od.speedKmh * navDt / 3600.f;
-          sh.cmpGpsKm += f.speedMs * 3.6f * navDt / 3600.f;
-        }
+        trip::Input in;
+        in.dt = navDt;
+        in.obdSpeed = obdSpeed;
+        in.obdKmh = od.speedKmh;
+        in.speedCorrPct = cfg.speedCorrPct;
+        in.maf = obdLive && obd::fresh(od.mafMs, 3000);
+        in.mafGs = od.mafGs;
+        in.rpm = od.rpm;
+        in.fuel = cfg.fuel;
+        in.phone = blelink::connected();
+        in.gpsSpeed = fresh && f.speedValid;
+        in.gpsMs = f.speedMs;
+        in.gpsAccMs = f.speedAccMs;
+        trip::Totals t = totals();
+        const trip::Output out = tripComputer.step(in, t);
+        setTotals(t);
+        sh.nav = out.nav;
+        sh.speedKmh = out.speedKmh;
+        sh.obdKmh = out.obdKmh;
+        sh.gpsKmh = out.gpsKmh;
+        sh.fuelLph = out.fuelLph;
+        sh.fuelL100 = out.fuelL100;
+        // the tilt filter takes accelerating / braking out of the pitch (OBD: faster and steadier than GPS)
+        if (obdSpeed) tilt::setSpeed(out.carKmh / 3.6f, od.speedMs, 0);
+        else if (in.gpsSpeed) tilt::setSpeed(f.speedMs, f.rxMs, 1);
       }
 
-      // engine screen: OBD values, fuel use from the mass airflow
+      // engine screen: OBD values
       {
-        const bool live = od.state == obd::OBD_LIVE;
-        auto val = [&](float v, uint32_t ms, uint32_t maxAge) { return live && obd::fresh(ms, maxAge) ? v : -999.f; };
+        auto val = [&](float v, uint32_t ms, uint32_t maxAge) { return obdLive && obd::fresh(ms, maxAge) ? v : -999.f; };
         sh.obdState = od.state;
         sh.rpm = val(od.rpm, od.rpmMs, 3000);
-        sh.gear = live && obd::fresh(od.gearMs, 3000) && od.gear >= 1 && od.gear <= 9 ? od.gear : 0;
-        sh.selector = live && obd::fresh(od.selectorMs, 3000) ? od.selector : 0;
+        sh.gear = obdLive && obd::fresh(od.gearMs, 3000) && od.gear >= 1 && od.gear <= 9 ? od.gear : 0;
+        sh.selector = obdLive && obd::fresh(od.selectorMs, 3000) ? od.selector : 0;
         sh.coolantC = val(od.coolantC, od.coolantMs, 10000);
         sh.intakeC = val(od.intakeC, od.intakeMs, 10000);
         sh.loadPct = val(od.loadPct, od.loadMs, 10000);
         sh.volts = val(od.volts, od.voltsMs, 20000);
-        static float lph = -1;   // smoothed fuel flow
-        if (live && obd::fresh(od.mafMs, 3000)) {
-          float x = od.rpm > 0 ? od.mafGs * 3600.f / (fuelAfr(cfg.fuel) * fuelGPerL(cfg.fuel)) : 0;
-          lph = lph < 0 ? x : lph + (x - lph) * fminf(1.f, navDt / FUEL_SMOOTH_S);
-          sh.fuelL += x * navDt / 3600.f;
-          if (obdSpeed) sh.fuelKm += carKmh * navDt / 3600.f;
-        } else {
-          lph = -1;
-        }
-        sh.fuelLph = lph >= 0 ? lph : -999;
-        static float kmhS = 0;   // smoothed like the fuel flow, so the ratio is steady
-        kmhS = obdSpeed ? kmhS + (carKmh - kmhS) * fminf(1.f, navDt / FUEL_SMOOTH_S) : 0;
-        sh.fuelL100 = lph >= 0 && obdSpeed && kmhS >= 5 ? lph / kmhS * 100.f : -999;
       }
 
       if (fresh && f.courseValid) sh.courseDeg = f.courseDeg;
@@ -510,13 +505,8 @@ static void renderTask(void*) {
     st.avgL100 = sh.fuelKm >= 1. ? sh.fuelL / sh.fuelKm * 100. : -999;
     st.obdKmh = sh.obdKmh; st.gpsKmh = sh.gpsKmh;
     st.cmpKm = sh.cmpGpsKm;
-    {
-      const float corr = 1.f + cfg.speedCorrPct * 0.01f;
-      const bool enough = sh.cmpGpsKm >= 0.5f && sh.cmpObdKm > 0.1f;
-      st.cmpPct = enough ? (sh.cmpObdKm * corr / sh.cmpGpsKm - 1.f) * 100.f : -999;   // with the correction
-      st.cmpSuggestPct = enough ? (sh.cmpGpsKm / sh.cmpObdKm - 1.f) * 100.f : -999;
-      st.speedCorrPct = cfg.speedCorrPct;
-    }
+    st.speedCorrPct = cfg.speedCorrPct;
+    if (!trip::comparison(totals(), st.speedCorrPct, st.cmpPct, st.cmpSuggestPct)) st.cmpPct = st.cmpSuggestPct = -999;
     {   // EcoFlow Delta 2 (power screen)
       const ecoflow::Data e = ecoflow::latest();
       const uint32_t nowMs = millis();
