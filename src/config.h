@@ -121,7 +121,7 @@
 #define PIN_SD_CMD      1
 #define PIN_SD_D0       42
 // CAN transceiver (SN65HVD230) on the UART header. TX on the RX pin on purpose: at reset the boot
-// ROM prints its log on GPIO43, which must not reach the car's bus (see README, OBD wiring).
+// ROM prints its log on GPIO43, which must not reach the car's bus (see docs/obd-wiring.md).
 #define PIN_CAN_TX      44   // -> transceiver D (CTX)
 #define PIN_CAN_RX      43   // <- transceiver R (CRX), through 1 kOhm
 

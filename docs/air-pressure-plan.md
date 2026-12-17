@@ -1,7 +1,7 @@
 # Air bag pressure: implementation plan
 
 Status: software written (steps 2-6), not yet run on hardware. Steps 1, 7 and 8 are open.
-Wiring and calibration as built: README.md, "Air bag pressure".
+Wiring and calibration as built: [air-pressure.md](air-pressure.md).
 
 Show the pressure in the left and right Air Lift bags on a new TrailDash screen.
 A second XIAO ESP32-C6 near the bags reads two pressure sensors and sends the

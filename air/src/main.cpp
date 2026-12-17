@@ -1,7 +1,7 @@
 // Air bag pressure sensor — Seeed XIAO ESP32-C6 + two 0-100 psi sensors (5 V supply, 0.5-4.5 V out).
 //
 // Wiring: left signal -> D1, right signal -> D2, sensor supply -> D0, each through a divider
-// (10k in series, 10k to GND) — the sensors' 4.5 V would damage the pins. See README.md.
+// (10k in series, 10k to GND) — the sensors' 4.5 V would damage the pins. See docs/air-pressure.md.
 //
 // Sends the three voltages to TrailDash twice a second over BLE (../shared/air_link.h), nothing
 // else: pressures, limits and the calibration live on the display.
