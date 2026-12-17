@@ -26,9 +26,12 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Parse complete, finite values. Keep listen-only enabled for malformed CAN
   settings. Test blank, mistyped, non-finite and boundary values. Restrict BLE writes
   to documented app settings and validate odometer corrections separately.
-- [ ] Add physical enrollment for the phone and IMU, separate their permissions and
-  provide a local reset procedure. Plan credential writes around the panel's flash
-  restriction. Verify reconnection with both devices and the Delta 2 active.
+- [x] Add physical enrollment for the phone and the sensors (hold the air screen:
+  a one-minute pairing window). The phone proves a key on every connection, the IMU
+  and air boards are pinned by address, each kind only to its own characteristic.
+  The pairing lives on the SD card, so nothing is written to flash; serial `W` or
+  deleting the files resets it. Host tests cover the window, proofs, replays, the
+  stored form and both ends' proof for one key. Bench check below.
 - [ ] Keep intrusive CAN diagnostics in the bench build. Preserve listen-only as
   the default and separate raw logging from active polling.
 - [x] Create drive logs exclusively. A host test corrupts the latest state, recovers
@@ -48,18 +51,20 @@ its tests and the updated checklist. Explain why the change is needed.
 
 ## 3. Make runtime state and measurements consistent
 
+- [x] Move the serial console out of the 250 Hz loop into its own low-priority
+  task. Its resets, Set Level and screen changes are queued for the sensor task.
+  Watch the sensor and render tasks with the task watchdog.
 - [ ] Give the sensor task ownership of vehicle state. Publish coherent snapshots
-  to rendering, BLE and storage. Queue commands, bound integration after stalls and
-  move blocking serial work out of the 250 Hz loop.
+  to rendering, BLE and storage. Bound integration after stalls.
 - [x] Rebuild affected normal and danger backgrounds after live threshold changes.
   Flush the new pixels and invalidate both frame buffers' strip hashes. Host tests
   compare live roll, pitch and redline changes against a fresh boot.
 - [x] Skip presentation on DMA failure. Invalidate the affected buffer and redraw
   every strip on retry, even if the requested image reverts. Exercise both caches
   with simulated failures on the host.
-- [ ] Extract trip, fuel and speed comparison calculations into host-testable C++.
-  Require both speeds above the threshold. Replay stops, source changes, GPS lag,
-  long trips, fuel switches and resets.
+- [x] Extract trip, fuel and speed comparison calculations into host-testable C++
+  (`trip.cpp`). Require both speeds above the threshold. Replay stops, source
+  changes, GPS lag, long trips, fuel switches and resets.
 - [x] Treat an EcoFlow advertisement ending at the serial number as having no
   charge reading. Test the lengths immediately before and after the charge byte.
 - [x] Track EcoFlow charge measurements by source and age. Test EMS loss with
@@ -75,9 +80,11 @@ its tests and the updated checklist. Explain why the change is needed.
 
 ## 4. Make the iPhone log dependable
 
+- [x] Test consumption and costs over a known set of fills, typed numbers, the CSV
+  export and service due dates on the host (`tools/test/carlog_test.swift`).
 - [ ] Keep forms open on save failure, show local-only storage status and offer
   retry. Accept a zero baseline, reject malformed numbers and flag inconsistent
-  odometer sequences. Test consumption and costs over a known set of fills.
+  odometer sequences.
 - [ ] Refresh odometer independently of GPS, skip startup placeholders and associate
   cached readings with the device. Test denied location and reconnects.
 - [ ] Preserve reminders after fetch errors and record notification success only
@@ -125,5 +132,12 @@ callbacks and persistence across power loss still need bench testing.
   frame remains visible until a complete new frame arrives.
 - [ ] Disconnect and wake the Delta 2 while the phone and IMU are active.
   Confirm stale power, charge limits and time estimates clear on disconnect.
+- [ ] Pair on the bench with the phone, IMU and air board connected and the Delta 2
+  active. Power-cycle and confirm all three reconnect, in the background too. Check
+  that a second phone and a second sensor board are refused, that `W` reopens the
+  link, and what happens without a card.
+- [ ] Confirm the watchdog never fires in normal use (level save without a card,
+  background rebuilds, printing a 256 KB log over serial) and that the firmware
+  revision shows at boot, in `obd.txt` and in the app.
 - [ ] Verify phone background reconnect, offline saves and notifications on a real
   phone. Test CAN changes on an isolated bench before vehicle validation.

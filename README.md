@@ -307,6 +307,11 @@ bottom of the app's Device Settings.
   in `config.h` switches to accelerometer-only angles. Readout is whole degrees with hysteresis.
 - `ble.cpp` — NimBLE peripheral; the phone writes GPS packets to it. Initialised before the display
   (the BT stack touches NVS flash), no bonding, so nothing is written to flash afterwards.
+  `pairing.cpp` decides which phone and sensors it listens to (see [Pairing](#pairing)).
+- `trip.cpp` — trips, odometer, fuel use and the car-vs-GPS comparison, from the OBD speed, the GPS
+  speed and the mass airflow.
+- `main.cpp` — the tasks: sensors (250 Hz tilt filter, touch, alarm) and rendering, both watched by
+  the task watchdog (a 5 s hang restarts the device); SD card and serial console at low priority.
 - `gfx.cpp` — small antialiased vector renderer (polygons, arcs, gradients, dithering, smooth fonts).
 - `board.cpp` — ST7701 RGB panel with two PSRAM frame buffers. Frames are drawn in 16-row strips in
   internal SRAM and moved to/from PSRAM by GDMA (the CPU path to PSRAM is too slow); strips whose
@@ -322,6 +327,11 @@ bottom of the app's Device Settings.
 ```sh
 tools/preview/build.sh     # renders all screens to preview/*.png
 ```
+
+`tools/preview/check.sh` renders them into a temporary directory and compares the pixels with the
+checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, tilt and
+controls, air pressure, trips and fuel, pairing, the EcoFlow frames, and the app's status, pairing
+and car log logic (Swift, macOS).
 
 Fonts: Roboto / Roboto Condensed (Apache 2.0), regenerated with `swift tools/gen_fonts.swift > src/fonts_data.h`.
 
