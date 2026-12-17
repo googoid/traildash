@@ -33,6 +33,11 @@ enum : uint8_t { CMD_NONE = 0, CMD_SET_LEVEL = 1, CMD_RESET_PEAKS = 2, CMD_RESET
 //   write  "zero=left" | "gauge=left:30.5" | "reset=left" (or right). The display shows a toast too.
 #define AIR_CAL_CHAR_UUID "BD029371-53E2-4204-A044-DA9E16BE82E3"
 
+// Pairing (same service): who may use the link, see pairing.h. Firmware without it is open.
+// Once a phone is paired, everything above is refused until the connection has proved the
+// key: writes are ignored, the settings read is just "v=1", "locked=1" and "fw=...".
+#define PAIR_CHAR_UUID   "5B26432F-97D8-4C71-9645-ABDCC3569827"
+
 // Packet v1, little-endian, 10 bytes:
 //   u8  version (=1)
 //   u8  flags        bit0 speed valid, bit1 course valid

@@ -69,7 +69,7 @@ struct Record {
 };
 // "rlevel": the name from when there was also a built-in IMU ("level", now unused),
 // so a level reference set for the remote IMU then still applies.
-static Record recLevel{"rlevel"}, recState{"state"};
+static Record recLevel{"rlevel"}, recState{"state"}, recLink{"link"};
 
 static void slotPath(char* out, size_t n, const Record& r, int slot) {
   snprintf(out, n, SDDIR "/%s_%c.txt", r.name, slot ? 'b' : 'a');
@@ -142,6 +142,9 @@ bool saveLevel(const float m[9]) {
            m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
   return checked(saveRecord(recLevel, body));
 }
+
+bool loadLink(char* out, size_t size) { return ok && loadRecord(recLink, out, size); }
+bool saveLink(const char* body) { return ok && checked(saveRecord(recLink, body)); }
 
 bool loadState(PersistState& s) {
   if (!ok) return false;

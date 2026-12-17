@@ -23,6 +23,12 @@ struct ContentView: View {
                     row("Bluetooth", link.bleState.rawValue, color: bleColor)
                     if let name = link.deviceName { row("Device", name) }
                     row("Packets sent", "\(link.packetsSent)")
+                    if link.pairingState == .locked {
+                        Label("This TrailDash is paired with another phone. Pair in Device Settings.",
+                              systemImage: "lock")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                     NavigationLink {
                         DeviceSettingsView()
                     } label: {

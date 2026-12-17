@@ -23,6 +23,10 @@ import CoreLocation
 /// (the UI never waits) and is written in the background — one write in flight, later changes
 /// merged into the next one, so a dragged slider doesn't queue up dozens of writes. When the
 /// writes settle, the settings are read back, so the UI shows what the device really applied.
+///
+/// Pairing (see PairingStatus): on firmware that has it, nothing else is used until the device
+/// says this connection is authorized — at once if nobody paired with it, otherwise after the
+/// app proved its key. Without the right key the link stays `.locked` until `pair()` succeeds.
 final class LinkManager: NSObject, ObservableObject {
     static let shared = LinkManager()
 
@@ -55,6 +59,17 @@ final class LinkManager: NSObject, ObservableObject {
     @Published private(set) var config = DeviceConfig()
     @Published private(set) var configSaving = false
     @Published var configError: String?
+
+    enum PairingState {
+        case unsupported   // not connected, or firmware without pairing
+        case checking      // connected, proving the key
+        case open          // nobody paired with the device: anyone nearby can use it
+        case paired        // this phone holds the device's key
+        case locked        // the device is paired with a key this phone doesn't have
+    }
+    @Published private(set) var pairingState: PairingState = .unsupported
+    /// Which sensors the device remembers (it refuses others); nil when unknown.
+    @Published private(set) var pairingStatus: PairingStatus?
     /// Air bag sensors: the firmware has them, and their state as last read (only while the
     /// calibration page asks for it).
     @Published private(set) var airSupported = false
@@ -87,6 +102,11 @@ final class LinkManager: NSObject, ObservableObject {
     private var configChar: CBCharacteristic?
     private var controlChar: CBCharacteristic?
     private var airChar: CBCharacteristic?
+    private var pairChar: CBCharacteristic?
+    private var proofSent = false       // one try per connection
+    private var provingKey = false      // the proof write is in flight
+    private var linkStarted = false     // GPS and settings are running on this connection
+    private var pairWaiters: [UUID: CheckedContinuation<PairingStatus?, Never>] = [:]
 
     private var pendingConfig: [String: String] = [:]   // changed locally, not written yet
     private var writingConfig: [String: String]?        // the write in flight
@@ -298,7 +318,70 @@ final class LinkManager: NSObject, ObservableObject {
         for waiter in waiters.values { waiter.resume(returning: result) }
     }
 
-    /// One acknowledged write at a time (control and air bag characteristics).
+    /// Make this phone the device's paired phone. The device must be in pairing mode (hold its
+    /// AIR screen for 2 s). Whichever phone was paired before is locked out.
+    @MainActor
+    func pair() async throws {
+        let key = PairingStatus.newKey()
+        try await write(PairingStatus.enroll(key: key), to: pairChar)
+        guard let status = await reloadPairing(), status.paired, status.authorized else {
+            throw PairingError.windowClosed
+        }
+        guard PairingKeyStore.save(key) else { throw PairingError.keyNotSaved }
+        applyPairing(status)
+    }
+
+    /// Fresh pairing status, nil if the read failed.
+    @MainActor
+    @discardableResult
+    func reloadPairing() async -> PairingStatus? {
+        guard let p = peripheral, let c = pairChar, p.state == .connected else { return nil }
+        return await withCheckedContinuation { cont in
+            let id = UUID()
+            pairWaiters[id] = cont
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.pairWaiters.removeValue(forKey: id)?.resume(returning: nil)
+            }
+            p.readValue(for: c)
+        }
+    }
+
+    private func finishPairReads(_ result: PairingStatus?) {
+        let waiters = pairWaiters
+        pairWaiters.removeAll()
+        for waiter in waiters.values { waiter.resume(returning: result) }
+    }
+
+    /// The device's answer to "may this connection use the link?".
+    private func applyPairing(_ status: PairingStatus) {
+        pairingStatus = status
+        if status.authorized {
+            pairingState = status.paired ? .paired : .open
+            startLink()
+        } else if !proofSent, let key = PairingKeyStore.load(), let p = peripheral, let c = pairChar {
+            proofSent = true
+            provingKey = true
+            pairingState = .checking
+            p.writeValue(status.proof(key: key), for: c, type: .withResponse)
+        } else {
+            pairingState = .locked   // no key, or not this device's
+        }
+    }
+
+    /// GPS and settings, once the link may be used.
+    private func startLink() {
+        guard !linkStarted else { return }
+        linkStarted = true
+        if navChar != nil { startLocation() }
+        if configChar != nil {
+            if configState != .ready { configState = .loading }
+            readConfig()
+        } else {
+            configState = .unsupported
+        }
+    }
+
+    /// One acknowledged write at a time (control, air bag and pairing characteristics).
     @MainActor
     private func write(_ data: Data, to characteristic: CBCharacteristic?) async throws {
         guard let p = peripheral, p.state == .connected else { throw DeviceLinkError.notConnected }
@@ -315,6 +398,7 @@ final class LinkManager: NSObject, ObservableObject {
                 // A late write reply carries no request ID. Reconnect before accepting another command.
                 self.controlChar = nil
                 self.airChar = nil
+                self.pairChar = nil
                 self.central.cancelPeripheralConnection(p)
             }
             p.writeValue(data, for: c, type: .withResponse)
@@ -370,6 +454,13 @@ final class LinkManager: NSObject, ObservableObject {
         configChar = nil
         controlChar = nil
         airChar = nil
+        pairChar = nil
+        proofSent = false
+        provingKey = false
+        linkStarted = false
+        pairingState = .unsupported
+        pairingStatus = nil
+        finishPairReads(nil)
         airSupported = false
         airStatus = nil
         configState = .unavailable
@@ -456,7 +547,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard let s = p.services?.first(where: { $0.uuid == NavProtocol.service }) else { return }
         p.discoverCharacteristics([NavProtocol.characteristic, NavProtocol.config, NavProtocol.control,
-                                   NavProtocol.air], for: s)
+                                   NavProtocol.air, NavProtocol.pairing], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
@@ -466,12 +557,16 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         controlChar = chars.first { $0.uuid == NavProtocol.control }
         airChar = chars.first { $0.uuid == NavProtocol.air }
         airSupported = airChar != nil
-        if navChar != nil { startLocation() }
-        if configChar != nil {
-            if configState != .ready { configState = .loading }
-            readConfig()
+        pairChar = chars.first { $0.uuid == NavProtocol.pairing }
+        proofSent = false
+        provingKey = false
+        linkStarted = false
+        if let pairChar {   // the device decides first whether this phone may use it
+            pairingState = .checking
+            p.readValue(for: pairChar)
         } else {
-            configState = .unsupported
+            pairingState = .unsupported
+            startLink()
         }
     }
 
@@ -481,6 +576,16 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
             let status = error == nil ? c.value.flatMap { AirStatus(data: $0) } : nil
             if let status { airStatus = status }
             finishAirReads(status)
+            return
+        }
+        if c == pairChar {
+            let status = error == nil ? c.value.flatMap { PairingStatus(data: $0) } : nil
+            if let status {
+                applyPairing(status)
+            } else if pairingState == .checking {
+                pairingState = .locked   // unreadable: never assume the link is open
+            }
+            finishPairReads(status)
             return
         }
         guard c == configChar else { return }
@@ -508,7 +613,12 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
-        guard p == peripheral, c == configChar || c == controlChar || c == airChar else { return }
+        guard p == peripheral, c == configChar || c == controlChar || c == airChar || c == pairChar else { return }
+        if c == pairChar, provingKey {   // the proof went out: ask what the device made of it
+            provingKey = false
+            p.readValue(for: c)
+            return
+        }
         switch c.uuid {
         case NavProtocol.config:
             writingConfig = nil
@@ -522,7 +632,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
             } else {
                 flushConfig()
             }
-        case NavProtocol.control, NavProtocol.air:
+        case NavProtocol.control, NavProtocol.air, NavProtocol.pairing:
             let waiter = commandWaiter
             commandWaiter = nil
             if let error { waiter?.resume(throwing: error) } else { waiter?.resume() }

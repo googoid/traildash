@@ -4,6 +4,7 @@
 //  /incl/tdcfg.tmp|old       reserved for staging and recovering settings changes
 //  /incl/rlevel_a|b.txt      level reference (mount orientation of the remote IMU)
 //  /incl/state_a|b.txt       peaks, max speed, trips A + B, fuel, odometer, log counter
+//  /incl/link_a|b.txt        BLE pairing: the phone's key, the sensors' addresses (pairing.h)
 //  /incl/logs/NNNNN.csv      drive log, one file per power-up
 //  /incl/obd.txt             OBD diagnostics (CAN bus state, engine ECU, supported PIDs)
 //  /incl/probe.txt           raw Toyota mode-21 replies while probing (config.txt: obd_probe)
@@ -38,6 +39,9 @@ bool loadLevel(float m[9]);
 bool saveLevel(const float m[9]);
 bool loadState(PersistState& s);
 bool saveState(const PersistState& s);
+// BLE pairing, as text (pairing::format / parse)
+bool loadLink(char* out, size_t size);
+bool saveLink(const char* body);
 
 // Sensor task requests a save. Only the SD task polls and writes the card.
 class StateSaver {

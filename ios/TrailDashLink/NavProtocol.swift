@@ -11,6 +11,8 @@ enum NavProtocol {
     static let control = CBUUID(string: "CA5380E5-BE5F-4B00-8875-DB58900DAEAC")
     /// Air bag sensors: read = live values and calibration (AirStatus), write = an AirCommand.
     static let air = CBUUID(string: "BD029371-53E2-4204-A044-DA9E16BE82E3")
+    /// Pairing: read = PairingStatus, write = enroll or prove the key. See Pairing.swift.
+    static let pairing = CBUUID(string: "5B26432F-97D8-4C71-9645-ABDCC3569827")
 
     static let flagSpeed: UInt8 = 0x01
     static let flagCourse: UInt8 = 0x02

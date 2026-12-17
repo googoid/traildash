@@ -1,6 +1,7 @@
 #include "ble.h"
 #include "air.h"
 #include "config.h"
+#include "pairing.h"
 #include "remote.h"
 #include "settings.h"
 #include "storage.h"
@@ -9,6 +10,7 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <esp_heap_caps.h>
+#include <esp_random.h>
 
 // the remote IMU finds TrailDash by the advertised NAV service
 static constexpr bool streq(const char* a, const char* b) { return *a == *b && (!*a || streq(a + 1, b + 1)); }
@@ -24,9 +26,31 @@ static constexpr int MAX_PERIPHERAL_LINKS = 3;   // see CONFIG_BT_NIMBLE_MAX_CON
 
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
+// Characteristics whose last value NimBLE keeps (a read past offset 0 is answered from that
+// copy without a callback): emptied for every new connection, so a stranger can't fetch
+// what a paired phone read before.
+static NimBLECharacteristic* cfgChar = nullptr;
+static NimBLECharacteristic* airCalChar = nullptr;
+
+// Sensor data (remote IMU, air pressure) from this peer? A stranger is disconnected: it
+// would otherwise keep one of the few connections busy.
+static bool sensorAllowed(pairing::Sensor kind, NimBLEConnInfo& info, bool otherConnected) {
+  if (!pairing::ready()) return false;   // start-up: dropped, the next packet is checked again
+  if (pairing::sensorAllowed(kind, info.getAddress().getVal(), otherConnected, millis())) return true;
+  Serial.printf("[ble] refused %s data from %s (not the paired sensor)\n", kind == pairing::SENSOR_IMU ? "IMU" : "air",
+                info.getAddress().toString().c_str());
+  NimBLEDevice::getServer()->disconnect(info.getConnHandle());
+  return false;
+}
+
 class ServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
     nConnected = s->getConnectedCount();
+    uint8_t nonce[pairing::NONCE_LEN];
+    esp_fill_random(nonce, sizeof nonce);   // true random: the radio is on
+    pairing::onConnect(info.getConnHandle(), nonce);
+    if (cfgChar) cfgChar->setValue((const uint8_t*)"", 0);
+    if (airCalChar) airCalChar->setValue((const uint8_t*)"", 0);
     // ~30-50 ms interval is plenty for 1 Hz data and keeps the radio quiet
     // (the remote IMU asks for a shorter one once it identifies itself, see ImuCb)
     s->updateConnParams(info.getConnHandle(), 24, 40, 0, 400);
@@ -37,6 +61,7 @@ class ServerCb : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer* s, NimBLEConnInfo& info, int reason) override {
     remote::onDisconnect(info.getConnHandle());
     air::onDisconnect(info.getConnHandle());
+    pairing::onDisconnect(info.getConnHandle());
     nConnected = s->getConnectedCount();
     Serial.printf("[ble] disconnected, reason %d (%d left)\n", reason, nConnected);
   }
@@ -44,6 +69,7 @@ class ServerCb : public NimBLEServerCallbacks {
 
 class NavCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    if (!pairing::phoneAllowed(info.getConnHandle())) return;
     NimBLEAttValue v = c->getValue();
     if (v.size() < 10 || v[0] != 1) return;
     const uint8_t* p = v.data();
@@ -82,6 +108,10 @@ class CfgCb : public NimBLECharacteristicCallbacks {
     if (!cfgBuffer()) return;
     char* buf = cfgBuf;
     const size_t size = CFG_MAX_LEN;
+    if (!pairing::phoneAllowed(info.getConnHandle())) {
+      c->setValue((const uint8_t*)buf, snprintf(buf, size, "v=%d\nlocked=1\nfw=%s\n", CFG_PROTO_VER, FW_VERSION_STR));
+      return;
+    }
     const uint8_t st = __atomic_load_n(&status, __ATOMIC_RELAXED);
     const auto level = static_cast<tilt::LevelState>(st >> 3);
     const char* result = level == tilt::LevelState::Running ? "running"
@@ -99,7 +129,7 @@ class CfgCb : public NimBLECharacteristicCallbacks {
     c->setValue((const uint8_t*)buf, n);   // long reads: called once, the rest is read from this copy
   }
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
-    if (!cfgBuffer()) return;
+    if (!cfgBuffer() || !pairing::phoneAllowed(info.getConnHandle())) return;
     NimBLEAttValue v = c->getValue();
     const size_t n = v.size();
     if (!n || n > CFG_MAX_LEN || memchr(v.data(), 0, n)) return;
@@ -124,9 +154,11 @@ class CfgCb : public NimBLECharacteristicCallbacks {
 class AirCalCb : public NimBLECharacteristicCallbacks {
   void onRead(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
     if (!cfgBuffer()) return;
+    if (!pairing::phoneAllowed(info.getConnHandle())) { c->setValue((const uint8_t*)"", 0); return; }
     c->setValue((const uint8_t*)cfgBuf, air::formatStatus(cfgBuf, CFG_MAX_LEN));
   }
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    if (!pairing::phoneAllowed(info.getConnHandle())) return;
     NimBLEAttValue v = c->getValue();
     char text[32];
     if (!v.size() || v.size() >= sizeof text || memchr(v.data(), 0, v.size())) return;
@@ -138,8 +170,23 @@ class AirCalCb : public NimBLECharacteristicCallbacks {
 
 class CtrlCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    if (!pairing::phoneAllowed(info.getConnHandle())) return;
     NimBLEAttValue v = c->getValue();
     if (v.size() == 1 && v[0] >= CMD_SET_LEVEL && v[0] <= CMD_RESET_TRIP_B) command = v[0];
+  }
+};
+
+// Pairing (pairing.h): the status and nonce of this connection; enroll or prove the key.
+class PairCb : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    uint8_t st[pairing::STATUS_LEN];
+    c->setValue(st, pairing::status(info.getConnHandle(), millis(), st));
+  }
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    NimBLEAttValue v = c->getValue();
+    const bool ok = pairing::write(info.getConnHandle(), v.data(), v.size(), millis());
+    c->setValue((const uint8_t*)"", 0);   // never leave a key or a proof readable
+    Serial.printf("[ble] pairing write %s\n", ok ? "accepted" : "refused");
   }
 };
 
@@ -169,6 +216,7 @@ void setStatus(bool card, bool sensor, bool levelSet, tilt::LevelState level) {
 class ImuCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
     uint16_t h = info.getConnHandle();
+    if (!sensorAllowed(pairing::SENSOR_IMU, info, remote::connected() && !remote::isRemoteConn(h))) return;
     if (!remote::isRemoteConn(h))   // first packet: 15-30 ms interval, so every packet finds an event
       NimBLEDevice::getServer()->updateConnParams(h, 12, 24, 0, 400);
     NimBLEAttValue v = c->getValue();
@@ -181,6 +229,7 @@ class AirCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
     const uint16_t h = info.getConnHandle();
     const bool known = air::isAirConn(h);
+    if (!sensorAllowed(pairing::SENSOR_AIR, info, air::connected() && !known)) return;
     NimBLEAttValue v = c->getValue();
     air::onPacket(v.data(), v.size(), h);
     if (!known && air::isAirConn(h))   // 100-200 ms interval: leave the radio to the IMU
@@ -199,12 +248,14 @@ bool begin() {
   NimBLECharacteristic* ch = svc->createCharacteristic(
       NAV_CHAR_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
   ch->setCallbacks(new NavCb());
-  svc->createCharacteristic(CFG_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, CFG_MAX_LEN)
-      ->setCallbacks(new CfgCb());
+  cfgChar = svc->createCharacteristic(CFG_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, CFG_MAX_LEN);
+  cfgChar->setCallbacks(new CfgCb());
   svc->createCharacteristic(CTRL_CHAR_UUID, NIMBLE_PROPERTY::WRITE, 1)->setCallbacks(new CtrlCb());
 
-  svc->createCharacteristic(AIR_CAL_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, CFG_MAX_LEN)
-      ->setCallbacks(new AirCalCb());
+  airCalChar = svc->createCharacteristic(AIR_CAL_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, CFG_MAX_LEN);
+  airCalChar->setCallbacks(new AirCalCb());
+  svc->createCharacteristic(PAIR_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, 1 + pairing::PROOF_LEN)
+      ->setCallbacks(new PairCb());
 
   NimBLEService* imuSvc = srv->createService(IMU_SERVICE_UUID);
   NimBLECharacteristic* imuCh = imuSvc->createCharacteristic(

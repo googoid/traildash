@@ -19,12 +19,32 @@ struct DeviceSettingsView: View {
             } message: {
                 Text(link.configError ?? "")
             }
-            // fresh status (sensor, SD card) each time the screen opens
-            .task { await link.reloadConfig() }
+            // fresh status (sensor, SD card, pairing) each time the screen opens
+            .task {
+                await link.reloadConfig()
+                await link.reloadPairing()
+            }
     }
 
     @ViewBuilder
     private var content: some View {
+        if link.pairingState == .locked {
+            Form {
+                Section {
+                    Label("This TrailDash is paired with another phone, so it ignores this one.", systemImage: "lock")
+                }
+                PairingSection()
+            }
+        } else if link.pairingState == .checking {
+            ProgressView("Checking pairing…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            settings
+        }
+    }
+
+    @ViewBuilder
+    private var settings: some View {
         switch link.configState {
         case .unavailable:
             ContentUnavailableView {
@@ -165,8 +185,21 @@ private struct SettingsForm: View {
             }
 
             ActionsSection()
+
+            if link.pairingState != .unsupported {
+                PairingSection()
+            }
+
+            if let firmware = config.firmware {
+                Section {
+                    LabeledContent("Firmware", value: firmware)
+                }
+            }
         }
-        .refreshable { await link.reloadConfig() }
+        .refreshable {
+            await link.reloadConfig()
+            await link.reloadPairing()
+        }
     }
 
     // Bindings read from the device config and write changes straight back to it.
@@ -441,6 +474,68 @@ private struct OBDSection: View {
             Text("OBD")
         } footer: {
             Text("Logs the car's maker-specific data blocks to probe.txt. Takes effect the next time TrailDash starts and slows the engine values a little.")
+        }
+    }
+}
+
+// MARK: - Pairing
+
+/// Who may use the device's Bluetooth link (see PairingStatus).
+private struct PairingSection: View {
+    @EnvironmentObject private var link: LinkManager
+    @State private var pairing = false
+    @State private var successes = 0
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                Text(state).foregroundStyle(link.pairingState == .paired ? Color.secondary : .orange)
+            } label: {
+                Label("This Phone", systemImage: link.pairingState == .paired ? "lock" : "lock.open")
+            }
+            if let status = link.pairingStatus, link.pairingState != .locked {
+                LabeledContent("Tilt Sensor", value: status.tiltSensorPaired ? "Paired" : "Any")
+                LabeledContent("Air Pressure Sensor", value: status.airSensorPaired ? "Paired" : "Any")
+            }
+            Button {
+                pair()
+            } label: {
+                HStack {
+                    Text(link.pairingState == .paired ? "Pair Again" : "Pair This Phone")
+                    if pairing {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(pairing)
+        } header: {
+            Text("Pairing")
+        } footer: {
+            Text("Hold TrailDash's AIR screen for 2 seconds until it shows PAIRING OPEN, then tap Pair within a minute. The sensors that are sending at that moment are paired too. Afterwards TrailDash ignores other phones and sensors. To start over, delete link_a.txt and link_b.txt from its SD card.")
+        }
+        .sensoryFeedback(.success, trigger: successes)
+    }
+
+    private var state: String {
+        switch link.pairingState {
+        case .paired: "Paired"
+        case .open: "Not paired: open to anyone nearby"
+        case .locked: "Not paired"
+        case .checking, .unsupported: "…"
+        }
+    }
+
+    private func pair() {
+        pairing = true
+        Task {
+            do {
+                try await link.pair()
+                successes += 1
+            } catch {
+                link.configError = error.localizedDescription
+            }
+            pairing = false
         }
     }
 }

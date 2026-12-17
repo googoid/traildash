@@ -21,11 +21,16 @@ c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
 .pio/test/air_test
 c++ -std=c++17 -O2 -Wall -Isrc src/trip.cpp tools/test/trip_test.cpp -o .pio/test/trip_test
 .pio/test/trip_test
+c++ -std=c++17 -O2 -Wall -Isrc src/pairing.cpp tools/test/pairing_test.cpp -o .pio/test/pairing_test
+.pio/test/pairing_test
 if command -v swiftc >/dev/null; then
   swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/DeviceConfig.swift \
     ios/TrailDashLink/AirStatus.swift tools/test/level_test.swift -o .pio/test/level_test
   .pio/test/level_test
   if [ "$(uname)" = Darwin ]; then   # CryptoKit; the car log models need SwiftData
+    swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/Pairing.swift tools/test/pairing_test.swift \
+      -o .pio/test/pairing_swift_test
+    .pio/test/pairing_swift_test
     swiftc -module-cache-path .pio/test/ModuleCache -target "$(uname -m)-apple-macos14" \
       ios/TrailDashLink/FuelStats.swift ios/TrailDashLink/CarLog.swift ios/TrailDashLink/CarLogCSV.swift \
       ios/TrailDashLink/ServiceReminders.swift tools/test/carlog_test.swift -o .pio/test/carlog_test

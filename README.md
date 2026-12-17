@@ -72,6 +72,7 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 | Hold 2 s on the speed screen | Reset max speed and trip (A) |
 | Hold 2 s on the engine screen | Reset trip B and average fuel use |
 | Hold 2 s on the speed check screen | Restart the car-vs-GPS average |
+| Hold 2 s on the air bag screen | Open Bluetooth **pairing** for a minute (see [Pairing](#pairing)) |
 | Double-tap | Reset peak angles |
 | BOOT button | Short = next screen, long = same as hold |
 
@@ -79,6 +80,29 @@ Mount the display wherever you like; the angles come from the remote IMU (below)
 rigidly, then **set level once** on flat ground with it connected. If sensor data stops
 during leveling or the measurement times out, the previous reference stays in use.
 Wait for live angles and start Set Level again on flat ground.
+
+## Pairing
+
+The Bluetooth link is not encrypted and its IDs are public (they are in this repository). Out of the
+box TrailDash therefore takes settings, resets and sensor data from any device in range. Pair once to
+close that:
+
+1. With the tilt sensor and the air pressure board powered and connected, hold the **air bag screen**
+   for 2 s (or the BOOT button on that screen). The display shows **PAIRING OPEN 60 S**.
+2. Within that minute, tap *TrailDash Link → Device Settings → Pair This Phone*.
+
+The display confirms with **PHONE PAIRED**, **TILT SENSOR PAIRED** and **AIR SENSOR PAIRED**. From then on
+
+- a phone has to prove on every connection that it holds the key from step 2; others get no settings,
+  and their GPS packets, commands and changes are ignored. Pairing another phone replaces the first.
+- sensor data is only taken from the two boards that were sending during pairing (by Bluetooth
+  address); other senders are disconnected. After replacing a board, pair again with the old one off.
+
+The pairing is stored on the SD card (`/incl/link_a.txt`, `link_b.txt`); without a card it lasts until
+power-off. To start over, delete those two files or send `W` over USB serial (`w` opens the pairing
+minute, like the gesture). The key crosses the air once, during step 2; later connections only send a
+proof of it (HMAC-SHA256 over a fresh random value). This keeps strangers out; it does not hide what is
+sent, and someone recording the radio during step 2 could copy the key. Details: `src/pairing.h`.
 
 ## GPS speed — iPhone app (`ios/`)
 
@@ -362,6 +386,7 @@ limits and EcoFlow account ID are local settings and cannot be changed from the 
 | `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off, air bag pressure limits and sensor calibration |
 | `/incl/rlevel_a.txt`, `rlevel_b.txt` | level reference (of the remote IMU) |
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
+| `/incl/link_a.txt`, `link_b.txt` | Bluetooth [pairing](#pairing): the phone's key, the sensors' addresses |
 | `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B, air bag pressures |
 | `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
 | `/incl/can.txt` | CAN listen-only log (`can_listen = 1`): every changed frame of the car's bus, `seconds ID len data`; renamed to `can.txt.old` above 64 MB |
@@ -375,7 +400,8 @@ nothing else is kept. A level reference already in flash is copied to a new card
 Without a card reader, over USB serial: `s` lists the files, `o` prints the end of `obd.txt`,
 `b` the end of `probe.txt` (`b500` = its last 500 KB),
 `c21` prints drive log 21, `v` prints the current screen, trips, fuel and comparison totals.
-`t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `a` the air bag sensors, `y` the boot timing, `u<digits>` sets `ecoflow_user`.
+`t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `a` the air bag sensors, `y` the boot timing, `u<digits>` sets `ecoflow_user`,
+`w` opens pairing for a minute, `W` forgets the pairing.
 
 The firmware reports the git revision it was built from (`3016e4e`, or `3016e4e-dirty` with uncommitted
 changes): in the first serial line after power-up, at each power-up in `/incl/obd.txt`, and at the

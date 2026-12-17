@@ -4,7 +4,7 @@
 //  Hold 2 s       set level (park on flat ground first; stored in flash, screen blinks)
 //                 on the speed screen: reset max speed + trip A instead,
 //                 on the engine screen: reset trip B + its average fuel use,
-//                 on the air screen: nothing
+//                 on the air screen: open BLE pairing for a minute (phone app, sensors; pairing.h)
 //  Double-tap     reset peak values
 //  BOOT button    short = next screen, long = same as hold
 //
@@ -27,6 +27,7 @@
 #include "gfx.h"
 #include "ble.h"
 #include "obd.h"
+#include "pairing.h"
 #include "ecoflow.h"
 #include "air.h"
 #include "remote.h"
@@ -126,6 +127,13 @@ static void setTotals(const trip::Totals& t) {
 enum : uint32_t { CON_LEVEL = 1, CON_PEAKS = 2, CON_TRIP = 4, CON_TRIP_B = 8 };
 static std::atomic<uint32_t> consoleCmds{0};
 static std::atomic<int> consoleScreen{-1};   // screen to show, -1 = none asked for
+
+// Let the phone app enroll and the sensors be remembered, for the next minute.
+static void openPairing() {
+  pairing::openWindow(millis());
+  showToast("PAIRING OPEN 60 S");
+}
+
 static void startLevel() {
   if (sh.leveling) return;
   if (!sh.sensorOk) { showToast("NO SENSOR"); return; }
@@ -154,13 +162,14 @@ struct PressTracker {
     }
     if (isDown && down && !swiping) {
       uint32_t held = now - t0;
-      if (held > 350 && !longFired && sh.screen != SCREEN_AIR) {   // nothing to reset there
+      if (held > 350 && !longFired) {
         progress = (float)(held - 350) / (LONG_PRESS_MS - 350);
         if (progress >= 1.f) {
           longFired = true; pendingTapAt = 0; progress = 0;
           if (sh.screen == SCREEN_SPEED) { resetTrip(); showToast("TRIP RESET"); }
           else if (sh.screen == SCREEN_ENGINE) { resetTripB(); showToast("TRIP B RESET"); }
           else if (sh.screen == SCREEN_COMPARE) { sh.cmpObdKm = 0; sh.cmpGpsKm = 0; showToast("AVERAGE RESET"); }
+          else if (sh.screen == SCREEN_AIR) openPairing();
           else startLevel();
         }
       }
@@ -273,6 +282,7 @@ static void sensorTask(void*) {
       float hb = btnPress.update(digitalRead(PIN_BOOT_BTN) == LOW, 0, 0, now, false, false);
       sh.holdProgress = fmaxf(hp, hb);
       if (const char* note = air::takeNotice()) showToast(note);   // calibrated in the app
+      if (const char* note = pairing::takeNotice()) showToast(note);
 
       // phone app (settings screen): actions, and the status it shows
       switch (blelink::takeCommand()) {
@@ -423,6 +433,8 @@ static void consoleTask(void*) {
           Serial.printf("[ef] ecoflow_user %s\n", cfg.ecoflowUser[0] ? "set" : "cleared");
         else Serial.println("[ef] invalid user ID");
       }
+      else if (c == 'w') openPairing();
+      else if (c == 'W') { pairing::forget(); Serial.println("[pair] pairing forgotten: the BLE link is open"); }
       else if (c == 'k') obd::requestSelfTest();
       else if (c == 'x') obd::requestSniff();
       else if (c == 'n') obd::printStatus();
@@ -628,6 +640,16 @@ static PersistState currentState() {
   return p;
 }
 
+// The stored BLE pairing; until this ran, the link accepts nothing.
+static void loadPairing() {
+  pairing::Store p;
+  char text[512];
+  if (storage::loadLink(text, sizeof text) && !pairing::parse(text, p)) Serial.println("[pair] stored pairing unreadable");
+  Serial.printf("[pair] phone %s, tilt sensor %s, air sensor %s\n", p.hasKey ? "paired" : "open",
+                p.hasSensor[pairing::SENSOR_IMU] ? "paired" : "open", p.hasSensor[pairing::SENSOR_AIR] ? "paired" : "open");
+  pairing::load(p);
+}
+
 static void loadFromSd() {
   if (!storage::begin()) return;
   float m[9];
@@ -686,11 +708,26 @@ static void storageTask(void*) {
     if (cfg.obdProbe) storage::appendText("probe.txt", b, n, 32u << 20);
   }
   uint32_t lastLog = 0, lastSync = millis(), lastObd = 0;
+  pairing::Store link;        // BLE pairing waiting for the card
+  bool linkPending = false;
+  uint32_t linkAttempt = 0;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(100));
     uint32_t now = millis();
 
     updateLog();
+
+    const bool linkChanged = pairing::takeChange(link);   // a newer one replaces a failed write
+    if (linkChanged || (linkPending && now - linkAttempt >= 2000)) {
+      char body[128];
+      pairing::format(link, body, sizeof body);
+      linkAttempt = now;
+      linkPending = !storage::saveLink(body);
+      if (linkPending && linkChanged) {
+        Serial.println("[sd] pairing save FAILED");
+        showToast("SD WRITE FAILED");
+      }
+    }
 
     float m[9];
     if (tilt::takePendingLevel(m)) settingsSaver.queueLevel(m);
@@ -782,6 +819,7 @@ void setup() {
   bootMark("panel");
   // SD card after the display (shares the panel's init SPI pins), before the first frame (settings, screen)
   loadFromSd();
+  loadPairing();
   bootMark("sd");
   if (!storage::mounted()) showToast("NO SD CARD");
   else if (storage::hadError()) showToast("SD CONFIG FAILED");
