@@ -11,4 +11,4 @@ metadata:
 - Bench, 100 Ω load, TX pulsed 98 % dominant (`obdtest` serial `d`): 0 V between chip pins 7/6, while the chip's own RXD reports dominant 97 %. Recessive CANH/CANL 1.5 V each (TI spec ≥ 2.3 V).
 
 **Why:** a genuine SN65HVD230 drives 1.5–3 V differential into 60 Ω; these only listen (likely copies), so OBD over CAN can't work with them.
-**How to apply:** don't debug wiring/firmware again for "receives fine, sends fail" with these boards; use a TJA1051T/3 (VCC 5 V, VIO 3.3 V) or a genuine-source SN65HVD230 (Waveshare), and check with `obdtest` first. Related: [[vehicle-4runner]]. The CAN firmware + obdtest tester are in git stash "CAN OBD over TWAI" (2026-12-08).
+**How to apply:** don't debug wiring/firmware again for "receives fine, sends fail" with these boards; use a TJA1051T/3 (VCC 5 V, VIO 3.3 V) or a genuine-source SN65HVD230 (Waveshare), and check with `obdtest` first. Related: [[vehicle-4runner]]. The CAN firmware and the obdtest tester are in `main`; the stash from 2026-12-08 was dropped on 2026-12-17, a copy is on the local branch `stash/can-obd-twai`.
