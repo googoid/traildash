@@ -8,14 +8,17 @@
 //  Double-tap     reset peak values
 //  BOOT button    short = next screen, long = same as hold
 //
-// Core 1: sensor task (remote IMU samples, tilt filter, touch, gestures, buzzer)
+// Core 1: sensor task (remote IMU samples, tilt filter, touch, gestures, buzzer), and at low
+//         priority the SD card and the serial console
 // Core 0: render task (UI into PSRAM double buffer), NimBLE host (GPS from the iPhone,
 //         samples from the remote IMU, air bag pressures)
 //
 // Tilt comes only from the remote IMU (remote/, over BLE). Without it the gauge shows
 // "NO SENSOR"; angles, peaks and the alarm wait until it is back.
 #include <Arduino.h>
+#include <atomic>
 #include <esp_heap_caps.h>
+#include <esp_task_wdt.h>
 #include "config.h"
 #include "board.h"
 #include "sensors.h"
@@ -116,6 +119,12 @@ static void setTotals(const trip::Totals& t) {
   sh.fuelL = t.fuelL; sh.fuelKm = t.fuelKm;
   sh.cmpObdKm = t.cmpObdKm; sh.cmpGpsKm = t.cmpGpsKm;
 }
+
+// Serial console (its own task): what changes the sensor task's state is handed over here
+// and done on its next control tick, like the phone app's actions.
+enum : uint32_t { CON_LEVEL = 1, CON_PEAKS = 2, CON_TRIP = 4, CON_TRIP_B = 8 };
+static std::atomic<uint32_t> consoleCmds{0};
+static std::atomic<int> consoleScreen{-1};   // screen to show, -1 = none asked for
 static void startLevel() {
   if (sh.leveling) return;
   if (!sh.sensorOk) { showToast("NO SENSOR"); return; }
@@ -200,9 +209,11 @@ static void sensorTask(void*) {
   ImuSample batch[MAX_BATCH];
   Attitude a = tilt::attitude();
   trip::Computer tripComputer;
+  esp_task_wdt_add(nullptr);   // a hang here (tilt, alarm, touch) restarts the device
 
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(4));   // 250 Hz
+    esp_task_wdt_reset();
     uint32_t nowUs = micros();
     float dt = (nowUs - lastUs) * 1e-6f;
     lastUs = nowUs;
@@ -270,6 +281,13 @@ static void sensorTask(void*) {
         case CMD_RESET_TRIP_B: resetTripB(); showToast("TRIP B RESET"); break;
         default: break;
       }
+      if (const uint32_t cc = consoleCmds.exchange(0)) {
+        if (cc & CON_LEVEL) startLevel();
+        if (cc & CON_PEAKS) resetPeaks();
+        if (cc & CON_TRIP) resetTrip();
+        if (cc & CON_TRIP_B) resetTripB();
+      }
+      if (const int scr = consoleScreen.exchange(-1); scr >= 0 && scr < SCREEN_COUNT) sh.screen = scr;
       blelink::setStatus(storage::mounted(), sh.sensorOk, sh.levelSet, tilt::levelState());
       double odo;
       if (blelink::takeOdo(odo)) { sh.odoKm = odo; stateSaver.request(); showToast("ODOMETER SET"); }
@@ -349,17 +367,26 @@ static void sensorTask(void*) {
       else
         Serial.printf("no sensor (remote IMU %s)  fps %.0f\n", remote::connected() ? "connected, no data" : "not connected", sh.fps);
     }
+  }
+}
+
+// ------------------------------------------------------------------ serial console
+// Low priority, away from the sensor task: printing a log file from the card takes seconds,
+// and reading a number waits for the rest of the line.
+static void consoleTask(void*) {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(20));
     while (Serial.available()) {
       int c = Serial.read();
       if (c == 'd') sh.debug = !sh.debug;
       else if (c == 'p') sh.testPattern = !sh.testPattern;
       else if (c == 'f') sh.fbCheck = true;
-      else if (c == 'l') startLevel();
-      else if (c == 'r') resetPeaks();
-      else if (c >= '0' && c < '0' + SCREEN_COUNT) sh.screen = c - '0';
-      else if (c == 't') resetTrip();
-      else if (c == 'T') resetTripB();
+      else if (c == 'l') consoleCmds.fetch_or(CON_LEVEL);
+      else if (c == 'r') consoleCmds.fetch_or(CON_PEAKS);
+      else if (c >= '0' && c < '0' + SCREEN_COUNT) consoleScreen = c - '0';
+      else if (c == 't') consoleCmds.fetch_or(CON_TRIP);
       else if (c == 'y') printBootMarks();
+      else if (c == 'T') consoleCmds.fetch_or(CON_TRIP_B);
       else if (c == 'i') {
         remote::Stats rs = remote::stats();
         Serial.printf("[remote] %s%s, %lu packets, %lu samples, %lu lost, %lu overflow\n",
@@ -462,8 +489,10 @@ static void renderTask(void*) {
   uint32_t last = micros();
   const uint32_t bootMs = millis();
   float fpsAcc = 0; int fpsN = 0;
+  esp_task_wdt_add(nullptr);   // a frozen screen restarts the device
 
   for (;;) {
+    esp_task_wdt_reset();
     // without an SD card the level goes to internal flash (display must pause for that)
     if (!storage::mounted() && tilt::hasUnsavedLevel()) { saveLevel(); backlightOff = true; }
     uint32_t nowUs = micros();
@@ -766,6 +795,9 @@ void setup() {
   // stack in PSRAM: this task never runs while flash is written (it only exists with a card)
   if (storage::mounted())
     xTaskCreatePinnedToCoreWithCaps(storageTask, "sd", 6144, nullptr, 1, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  // stack in PSRAM like the others: while flash is written (level saved without a card) the
+  // display is paused and no other task runs
+  xTaskCreatePinnedToCoreWithCaps(consoleTask, "console", 6144, nullptr, 1, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
 void loop() { vTaskDelay(portMAX_DELAY); }
