@@ -358,7 +358,7 @@ bool begin() {
     return false;
   }
   ok = true;
-  Serial.printf("[sd] card %llu MB, %llu MB used\n", SD_MMC.cardSize() >> 20, SD_MMC.usedBytes() >> 20);
+  Serial.printf("[sd] card %llu MB\n", SD_MMC.cardSize() >> 20);
   mkdir(SDDIR, 0777);
 
   char* buf = (char*)heap_caps_malloc(configSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

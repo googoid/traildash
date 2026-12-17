@@ -375,7 +375,7 @@ nothing else is kept. A level reference already in flash is copied to a new card
 Without a card reader, over USB serial: `s` lists the files, `o` prints the end of `obd.txt`,
 `b` the end of `probe.txt` (`b500` = its last 500 KB),
 `c21` prints drive log 21, `v` prints the current screen, trips, fuel and comparison totals.
-`t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `a` the air bag sensors, `u<digits>` sets `ecoflow_user`.
+`t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `a` the air bag sensors, `y` the boot timing, `u<digits>` sets `ecoflow_user`.
 
 ## How it works
 

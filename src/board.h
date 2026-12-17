@@ -9,12 +9,14 @@ bool i2cRead(uint8_t addr, uint8_t reg, uint8_t* data, size_t len);
 bool i2cWrite16(uint8_t addr, uint16_t reg, const uint8_t* data, size_t len);
 bool i2cRead16(uint8_t addr, uint16_t reg, uint8_t* data, size_t len);
 
-void begin();                 // I2C + IO expander
+void begin();                 // I2C + IO expander, LCD reset
 void exio(uint8_t bit, bool level);
 
 // Grab the internal DMA strip buffers early (before BLE etc. fragment internal RAM).
 bool reserveDisplayMemory();
-bool displayBegin();          // ST7701 + RGB panel (double buffered, PSRAM)
+// The ST7701 needs fixed waits after reset and after waking up; boot does other work meanwhile.
+void displayWake();           // ST7701 settings + sleep out (waits out the rest of the reset time)
+bool displayBegin();          // display on (waits out the wake-up time), RGB panel (double buffered, PSRAM)
 // Compose the next frame in SRAM strips: each strip is pre-filled from `bg`
 // (a full-frame PSRAM image, may be null) and handed to `fn` to draw on.
 // Strips whose hash matches what this buffer already holds are skipped.

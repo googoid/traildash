@@ -19,6 +19,11 @@ static void boot() {
     assert(n == sizeof backgrounds[0]);
     ++flushes;
   }));
+  assert(flushes == 1);   // power-up waits for the base gradient only
+}
+
+static void buildAll() {
+  while (ui::buildNext()) {}
   assert(flushes == 8);
 }
 
@@ -46,15 +51,17 @@ static void checkUpdate(Screen screen, const char* edit) {
   assert(settings::updateFromPhone(edit, odo));
   const auto live = frame(normal), liveDanger = frame(danger);
   const auto updated = hashes(normal), updatedDanger = hashes(danger);
+  assert(!ui::buildNext());
   const int flushed = flushes;
   assert(hashes(other) == unchanged);
-  boot();
+  boot();   // drawn on demand, in another order: same pixels
   assert(live == frame(normal) && liveDanger == frame(danger));
   assert(flushed == 10);  // only the affected pair, once
   for (int i = 0; i < board::StripCache::count; ++i) {
     assert(old[i] != updated[i]);
     assert(oldDanger[i] != updatedDanger[i]);
   }
+  buildAll();
 }
 
 static void checkFrameRetry() {
@@ -84,6 +91,11 @@ static void checkFrameRetry() {
 int main() {
   checkFrameRetry();
   boot();
+  UiState first;
+  first.screen = SCREEN_SPEED;
+  ui::prepare(first);
+  assert(flushes == 2);    // the first frame draws only its own background
+  buildAll();
   checkUpdate(SCREEN_DUAL, "roll_warn=11\nroll_danger=19");
   checkUpdate(SCREEN_DUAL, "pitch_warn=14\npitch_danger=22");
   checkUpdate(SCREEN_ENGINE, "redline=3500");

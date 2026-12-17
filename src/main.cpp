@@ -70,6 +70,18 @@ static Shared sh;
 static storage::StateSaver stateSaver;
 static storage::SettingsSaver settingsSaver;
 
+// Boot timing: when each stage finished, in ms since the app started (serial 'y')
+static struct { const char* stage; uint32_t ms; } bootMarks[16];
+static volatile int bootMarkCount = 0;
+static void bootMark(const char* stage) {
+  if (bootMarkCount < 16) { bootMarks[bootMarkCount] = {stage, (uint32_t)millis()}; bootMarkCount = bootMarkCount + 1; }
+}
+static void printBootMarks() {
+  Serial.print("[boot] ms:");
+  for (int i = 0; i < bootMarkCount; i++) Serial.printf(" %s %lu", bootMarks[i].stage, (unsigned long)bootMarks[i].ms);
+  Serial.println();
+}
+
 static void showToast(const char* msg) {
   sh.toast = msg;
   sh.toastAt = millis();
@@ -160,6 +172,7 @@ static constexpr int MAX_BATCH = 16;
 
 static PersistState saved;   // what is on the card now
 static void sensorTask(void*) {
+  touch::begin();   // ~170 ms of waits: here it doesn't hold up the first frame
   PressTracker touchPress, btnPress;
   uint32_t lastUs = micros();
   uint32_t n = 0;
@@ -351,6 +364,7 @@ static void sensorTask(void*) {
       else if (c >= '0' && c < '0' + SCREEN_COUNT) sh.screen = c - '0';
       else if (c == 't') resetTrip();
       else if (c == 'T') resetTripB();
+      else if (c == 'y') printBootMarks();
       else if (c == 'i') {
         remote::Stats rs = remote::stats();
         Serial.printf("[remote] %s%s, %lu packets, %lu samples, %lu lost, %lu overflow\n",
@@ -445,7 +459,9 @@ static void saveLevel() {
 }
 
 static void renderTask(void*) {
-  bool backlightOff = true;    // setup() leaves it off after the boot badge
+  bool backlightOff = true;    // setup() leaves it off
+  bool firstFrame = true;
+  bool backgroundsReady = false;
   uint8_t backlight = 0;       // level set now (follows cfg.backlight, changed in the phone app)
   UiState st;
   uint32_t last = micros();
@@ -548,7 +564,13 @@ static void renderTask(void*) {
     if (backlightOff) {   // back on once a complete frame is in the new buffers
       board::waitFrame();
       backlight = cfg.backlight;
-      board::fadeBacklight(0, backlight, 400);
+      if (firstFrame) {          // power-up: show it at once
+        firstFrame = false;
+        board::setBacklight(backlight);
+        bootMark("first-frame");
+      } else {
+        board::fadeBacklight(0, backlight, 400);
+      }
       backlightOff = false;
     } else if (cfg.backlight != backlight) {
       backlight = cfg.backlight;
@@ -564,6 +586,9 @@ static void renderTask(void*) {
       board::rowParityCheck(0, 0, 480, 480, e, o);
       Serial.printf("[fb] whole frame  even rows %.0f  odd rows %.0f\n", e, o);
     }
+
+    // static layers not drawn yet (after power-up or a settings change): one per frame
+    if (!ui::buildNext() && !backgroundsReady) { backgroundsReady = true; bootMark("backgrounds"); }
 
     fpsAcc += dt; fpsN++;
     if (fpsAcc > 1.f) { sh.fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
@@ -707,56 +732,41 @@ static void storageTask(void*) {
 // ------------------------------------------------------------------ setup
 static void* psAlloc(size_t n) { return heap_caps_aligned_alloc(64, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 
-static void showSplash(const char* l1, const char* l2) {
-  UiState st;
-  st.splash1 = l1; st.splash2 = l2;
-  ui::prepare(st);
-  if (board::drawFrame(ui::background(st), stripCb, nullptr, &st) < 0)
-    Serial.println("[boot] splash frame failed");
-}
-
 void setup() {
+  bootMark("setup");
   Serial.begin(115200);
-  delay(50);
   Serial.printf("\n[boot] TrailDash  PSRAM %u KB free\n", (unsigned)(ESP.getFreePsram() / 1024));
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
 
   gfx.beginRecord();   // allocate the display list early so it lands in internal RAM
   gfx.endRecord();
   // All flash (NVS) access must happen before the RGB display starts.
+  // The panel's reset and wake-up waits are filled with the other start-up work.
+  board::begin();
   tilt::begin();
   sh.levelSet = tilt::isLevelCalibrated();
-  board::begin();
   board::setBacklight(0);
+  bootMark("board");
   if (!board::reserveDisplayMemory()) Serial.println("[boot] strip buffer alloc FAILED");
   // BLE also before the display: the BT stack touches NVS (PHY calibration).
   if (!blelink::begin()) Serial.println("[boot] BLE init FAILED");
+  bootMark("ble");
   Serial.printf("[mem] internal DMA free %u KB, largest block %u KB\n",
                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024));
-  if (!board::displayBegin()) Serial.println("[boot] display init FAILED");
-  // SD card after the display (shares the panel's init SPI pins), before the UI (settings)
-  loadFromSd();
+  board::displayWake();
   if (!ui::begin(psAlloc, board::flushCache)) Serial.println("[boot] UI buffer alloc FAILED (PSRAM?)");
-
-  const uint32_t splashT0 = millis();
-  // boot badge: fade in, hold (~2 s on screen in total), fade out; the render
-  // task fades the first real frame in (backlight starts "off" there)
-  constexpr uint32_t SPLASH_MS = 2000, FADE_IN_MS = 600, FADE_OUT_MS = 500;
-  showSplash("TRAILDASH", "starting...");
-  board::waitFrame();
-  board::fadeBacklight(0, cfg.backlight, FADE_IN_MS);
-
-  touch::begin();
-
-  while (millis() - splashT0 < SPLASH_MS - FADE_OUT_MS) delay(10);
-  board::fadeBacklight(cfg.backlight, 0, FADE_OUT_MS);
-
+  bootMark("ui");
+  if (!board::displayBegin()) Serial.println("[boot] display init FAILED");
+  bootMark("panel");
+  // SD card after the display (shares the panel's init SPI pins), before the first frame (settings, screen)
+  loadFromSd();
+  bootMark("sd");
   if (!storage::mounted()) showToast("NO SD CARD");
   else if (storage::hadError()) showToast("SD CONFIG FAILED");
 
-  xTaskCreatePinnedToCore(sensorTask, "sensors", 6144, nullptr, 5, nullptr, 1);
   xTaskCreatePinnedToCore(renderTask, "render", 8192, nullptr, 3, nullptr, 0);
+  xTaskCreatePinnedToCore(sensorTask, "sensors", 6144, nullptr, 5, nullptr, 1);
   // Internal RAM is nearly all taken by the display (strips, bounce buffers, display list)
   // and the BT controller. From here on, ordinary mallocs above 256 B (NimBLE client, FILE
   // buffers, std::string...) go to PSRAM; DMA buffers ask for internal memory explicitly.

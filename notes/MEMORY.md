@@ -10,3 +10,4 @@
 - [iOS signing team](ios-signing-team.md) — always sign TrailDash Link with the paid team in ios/Local.xcconfig, never the free personal team
 - [LPG consumption baseline](lpg-consumption-baseline.md) — 25.4 L/100 km over 22 tanks; fills ≤ ~79 L; app uses TrailDash's own km, not the car's
 - [UART header = CAN](uart-header-can.md) — CAN transceiver on GPIO43/44; cut off while the UART USB-C port is plugged in, use the native one
+- [Boot time](boot-time.md) — ~0.6 s to the first frame (was 3.9); serial `y` prints the stages; esp_restart sometimes hangs ~1 s

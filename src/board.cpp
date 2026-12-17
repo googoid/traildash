@@ -16,6 +16,7 @@ namespace board {
 // ============================================================== I2C
 static SemaphoreHandle_t i2cMutex;
 static uint8_t exioState = 0;
+static uint32_t lcdStepMs;   // when the LCD was released from reset, then when it was woken up
 
 struct I2CLock {
   I2CLock() { xSemaphoreTakeRecursive(i2cMutex, portMAX_DELAY); }
@@ -69,12 +70,21 @@ void exio(uint8_t bit, bool level) {
 void begin() {
   i2cMutex = xSemaphoreCreateRecursiveMutex();
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
-  delay(50);
   // Outputs: LCD reset high, touch reset high, LCD CS high, SD CS high, buzzer LOW.
   exioState = (1 << EXIO_LCD_RST) | (1 << EXIO_TP_RST) | (1 << EXIO_LCD_CS) | (1 << EXIO_SD_CS);
-  i2cWrite(I2C_ADDR_TCA9554, 0x01, &exioState, 1);   // output register first (no buzzer blip)
+  // output register first (no buzzer blip); retried in case the expander isn't up yet
+  const uint32_t t0 = millis();
+  while (!i2cWrite(I2C_ADDR_TCA9554, 0x01, &exioState, 1) && millis() - t0 < 100) delay(2);
   uint8_t cfg = 0x00;                                 // all pins output
   i2cWrite(I2C_ADDR_TCA9554, 0x03, &cfg, 1);
+  exio(EXIO_LCD_RST, false); delay(10);
+  exio(EXIO_LCD_RST, true);
+  lcdStepMs = millis();
+}
+
+static void waitSinceLcdStep(uint32_t ms) {
+  const uint32_t e = millis() - lcdStepMs;
+  if (e <= ms) delay(ms - e + 1);
 }
 
 void buzzer(bool on) { exio(EXIO_BUZZER, on); }
@@ -124,10 +134,8 @@ static void stSeq(uint8_t c, std::initializer_list<uint8_t> data) {
   for (uint8_t d : data) stData(d);
 }
 
-static void st7701Init() {
-  // hardware reset via expander
-  exio(EXIO_LCD_RST, false); delay(10);
-  exio(EXIO_LCD_RST, true);  delay(50);
+void displayWake() {
+  waitSinceLcdStep(50);
 
   spi_bus_config_t bus = {};
   bus.mosi_io_num = PIN_LCD_SPI_MOSI;
@@ -186,7 +194,11 @@ static void st7701Init() {
   stSeq(0xEF, {0x08, 0x08, 0x08, 0x45, 0x3F, 0x54});
   stSeq(0xFF, {0x77, 0x01, 0x00, 0x00, 0x00});
   stCmd(0x11);           // sleep out
-  delay(120);
+  lcdStepMs = millis();
+}
+
+static void displayOn() {
+  waitSinceLcdStep(120);
   stSeq(0x3A, {0x66});
   stSeq(0x36, {0x00});
   stSeq(0x35, {0x00});
@@ -372,7 +384,7 @@ bool reserveDisplayMemory() {
 
 bool displayBegin() {
   if (!reserveDisplayMemory()) return false;
-  st7701Init();
+  displayOn();
   frameSem = xSemaphoreCreateBinary();
   if (!createPanel()) return false;
   if (!dmaInit(dmaIn) || !dmaInit(dmaOut)) { Serial.println("[dma] init failed"); return false; }

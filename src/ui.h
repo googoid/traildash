@@ -57,15 +57,17 @@ struct UiState {
   // air bag screen: left, right
   uint8_t airCell[2] = {AIRCELL_NO_SENSOR, AIRCELL_NO_SENSOR};   // AirCell
   float airPsi[2] = {0, 0};             // whole psi, valid while AIRCELL_OK
-  // boot splash (when splash1 != nullptr)
-  const char* splash1 = nullptr;
-  const char* splash2 = nullptr;
 };
 
 namespace ui {
 // alloc: returns a buffer for 480*480 RGB565 pixels (e.g. PSRAM).
 // flush: writes CPU cache back to memory for a buffer (so DMA can read it); may be null.
+// Draws only the base gradient (needs no settings); prepare() draws what its screen needs.
 bool begin(void* (*alloc)(size_t), void (*flush)(void*, size_t));
+
+// Draw one static background that isn't ready yet, so a later swipe or alarm doesn't have
+// to wait for it. Call between frames; false = all done.
+bool buildNext();
 
 // Build the frame's display list and refresh gauge backgrounds before reading either.
 void prepare(const UiState& s);

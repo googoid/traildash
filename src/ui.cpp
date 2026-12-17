@@ -2,7 +2,6 @@
 #include "gfx.h"
 #include "config.h"
 #include "settings.h"
-#include "logo.h"
 #include <string.h>
 #include <initializer_list>
 #include <stdio.h>
@@ -29,17 +28,23 @@ static constexpr uint32_t DARKP   = 0x2A3139;
 static constexpr float CX = 240, CY = 240;
 static constexpr size_t FB_BYTES = 480 * 480 * 2;
 
-static uint16_t* bgDual = nullptr;
-static uint16_t* bgPlain = nullptr;
-static uint16_t* bgSpeed = nullptr;
-static uint16_t* bgDualD = nullptr;     // same, with the red danger glow baked in
-static uint16_t* bgPlainD = nullptr;
-static uint16_t* bgSpeedD = nullptr;
-static uint16_t* bgEngine = nullptr;
-static uint16_t* bgEngineD = nullptr;
+// A screen's static layer, and the same with the red danger glow baked in. Each is drawn
+// when first needed (or by buildNext), so the first screen doesn't wait for all of them.
+struct Background {
+  void (*draw)();                       // draws on top of the base gradient
+  uint16_t* normal = nullptr;
+  uint16_t* danger = nullptr;
+  bool normalReady = false, dangerReady = false;
+  uint32_t version = 0;                 // counts invalidations: same address, new content
+  void invalidate() { normalReady = dangerReady = false; ++version; }
+};
+static void drawDual();
+static void drawSpeed();
+static void drawEngine();
+static Background bgPlain{nullptr};     // the base gradient alone; the others start as a copy of it
+static Background bgSpeed{drawSpeed}, bgEngine{drawEngine}, bgDual{drawDual};
 static Settings frameSettings;
 static void (*flushPixels)(void*, size_t);
-static uint32_t dualVersion, engineVersion;
 
 // ------------------------------------------------------------------ helpers
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -234,9 +239,7 @@ static void drawScale(float centerDeg, float sign, float warn, float danger) {
   (void)sign;
 }
 
-static void buildDual() {
-  gfx.setTarget(bgDual);
-  drawBgBase();
+static void drawDual() {
   drawScale(0, 1, frameSettings.rollWarnDeg, frameSettings.rollDangerDeg);
   drawScale(180, 1, frameSettings.pitchWarnDeg, frameSettings.pitchDangerDeg);
   // centre divider
@@ -250,11 +253,6 @@ static void buildDual() {
     gfx.line(x, 112 + 40, x + 6, 112 + 40, 1.2f, Paint(0x2A3846));
     gfx.line(x, 370 + 40, x + 6, 370 + 40, 1.2f, Paint(0x2A3846));
   }
-}
-
-static void buildPlain() {
-  gfx.setTarget(bgPlain);
-  drawBgBase();
 }
 
 // speed screen: analog speedometer like the rev gauge on the engine screen (0 lower left, over the
@@ -271,9 +269,7 @@ static constexpr float SP_COL[3] = {CX - 87, CX + 3, CX + 92};           // trip
 static constexpr float SP_DIV[2] = {CX - 42, CX + 50};                   // column dividers
 static float spDeg(float kmh) { return SP_A0 + (SP_A1 - SP_A0) * clampf(kmh / SP_MAX, 0, 1); }
 
-static void buildSpeed() {
-  gfx.setTarget(bgSpeed);
-  drawBgBase();
+static void drawSpeed() {
   gfx.arc(CX, CY, SP_R0, SP_R1, SP_A0, SP_A1, Paint(0x17212C));
   gfx.arc(CX, CY, SP_R1 + 3, SP_R1 + 5, SP_A0, SP_A1, Paint(0x1C2733));
   for (int v = 0; v <= (int)SP_MAX; v += 5) {
@@ -311,9 +307,7 @@ static constexpr float EN_ROW1 = 270, EN_ROW2 = 344;        // label baselines (
 static constexpr float EN_FOOT_Y = 424;
 static float rpmDeg(float rpm) { return EN_A0 + (EN_A1 - EN_A0) * clampf(rpm / ENGINE_GAUGE_RPM, 0, 1); }
 
-static void buildEngine() {
-  gfx.setTarget(bgEngine);
-  drawBgBase();
+static void drawEngine() {
   gfx.arc(CX, CY, EN_R0, EN_R1, EN_A0, EN_A1, Paint(0x17212C));
   gfx.arc(CX, CY, EN_R1 - 4, EN_R1, rpmDeg(frameSettings.redlineRpm), EN_A1, Paint(RED, 0.8f));
   for (int r = 0; r <= ENGINE_GAUGE_RPM; r += 250) {
@@ -336,17 +330,37 @@ static void buildEngine() {
   gfx.text(font_tiny, "AVG B  L/100 km", EN_COL_R, EN_ROW2, DIM, 0);
 }
 
-static void finishPair(uint16_t* normal, uint16_t* danger) {
-  memcpy(danger, normal, FB_BYTES);
-  gfx.setTarget(danger);
-  gfx.glowRing(CX, CY, 239, 30, RED, 0.75f);
-  if (flushPixels) {
-    flushPixels(normal, FB_BYTES);
-    flushPixels(danger, FB_BYTES);
+static void ensure(Background& b, bool danger) {
+  if (!b.normalReady) {
+    gfx.setTarget(b.normal);
+    if (b.draw) {
+      memcpy(b.normal, bgPlain.normal, FB_BYTES);
+      b.draw();
+    } else {
+      drawBgBase();
+    }
+    if (flushPixels) flushPixels(b.normal, FB_BYTES);
+    b.normalReady = true;
+  }
+  if (danger && !b.dangerReady) {
+    memcpy(b.danger, b.normal, FB_BYTES);
+    gfx.setTarget(b.danger);
+    gfx.glowRing(CX, CY, 239, 30, RED, 0.75f);
+    if (flushPixels) flushPixels(b.danger, FB_BYTES);
+    b.dangerReady = true;
   }
 }
 
-static void refreshGauges(bool initial) {
+static Background& backgroundFor(Screen s) {
+  switch (s) {
+    case SCREEN_DUAL:   return bgDual;
+    case SCREEN_SPEED:  return bgSpeed;
+    case SCREEN_ENGINE: return bgEngine;
+    default:            return bgPlain;
+  }
+}
+
+static void refreshGauges() {
   const Settings next = settings::snapshot();
   const bool angles = next.rollWarnDeg != frameSettings.rollWarnDeg ||
                       next.rollDangerDeg != frameSettings.rollDangerDeg ||
@@ -354,35 +368,34 @@ static void refreshGauges(bool initial) {
                       next.pitchDangerDeg != frameSettings.pitchDangerDeg;
   const bool rpm = next.redlineRpm != frameSettings.redlineRpm;
   frameSettings = next;
-  if (initial || angles) {
-    buildDual();
-    finishPair(bgDual, bgDualD);
-    ++dualVersion;
-  }
-  if (initial || rpm) {
-    buildEngine();
-    finishPair(bgEngine, bgEngineD);
-    ++engineVersion;
-  }
+  if (angles) bgDual.invalidate();
+  if (rpm) bgEngine.invalidate();
 }
 
 bool begin(void* (*alloc)(size_t), void (*flush)(void*, size_t)) {
-  bgDual = (uint16_t*)alloc(FB_BYTES);
-  bgPlain = (uint16_t*)alloc(FB_BYTES);
-  bgDualD = (uint16_t*)alloc(FB_BYTES);
-  bgPlainD = (uint16_t*)alloc(FB_BYTES);
-  bgSpeed = (uint16_t*)alloc(FB_BYTES);
-  bgSpeedD = (uint16_t*)alloc(FB_BYTES);
-  bgEngine = (uint16_t*)alloc(FB_BYTES);
-  bgEngineD = (uint16_t*)alloc(FB_BYTES);
-  if (!bgDual || !bgPlain || !bgDualD || !bgPlainD || !bgSpeed || !bgSpeedD || !bgEngine || !bgEngineD) return false;
+  for (Background* b : {&bgPlain, &bgSpeed, &bgEngine, &bgDual}) {
+    b->normal = (uint16_t*)alloc(FB_BYTES);
+    b->danger = (uint16_t*)alloc(FB_BYTES);
+    if (!b->normal || !b->danger) return false;
+    b->invalidate();
+  }
   flushPixels = flush;
-  refreshGauges(true);
-  buildPlain();
-  finishPair(bgPlain, bgPlainD);
-  buildSpeed();
-  finishPair(bgSpeed, bgSpeedD);
+  frameSettings = settings::snapshot();
+  gfx.resetClip();
+  ensure(bgPlain, false);
   return true;
+}
+
+bool buildNext() {
+  Background* const all[] = {&bgSpeed, &bgEngine, &bgDual, &bgPlain};
+  for (bool danger : {false, true})   // the plain versions first: a swipe needs those
+    for (Background* b : all)
+      if (danger ? !b->dangerReady : !b->normalReady) {
+        gfx.resetClip();
+        ensure(*b, danger);
+        return true;
+      }
+  return false;
 }
 
 bool inDanger(const UiState& s) {
@@ -937,59 +950,18 @@ static void overlays(const UiState& s) {
   }
 }
 
-// Boot badge (toyota-logo.png): rings and stripes as vectors, lettering from the
-// generated mask (tools/gen_logo.swift). Geometry measured from the image, in image
-// pixels relative to the badge centre, drawn 1:1.
-static void renderSplash(const UiState& s) {
-  constexpr uint32_t STRIPE[3] = {0xEA030B, 0xFE7F18, 0xF4EF17};   // red / orange / yellow
-  constexpr float BAR_X[3][2] = {{-89.5f, -37.5f}, {-27.5f, 23.5f}, {33.5f, 85.5f}};
-  constexpr float R_OUT = 207.5f, RING0 = 185.5f, RING1 = 194.5f, R_BAR = 179.f;
-  constexpr float GAP_TOP = -52.5f, GAP_BOT = 49.5f;   // text band between the stripes
-
-  gfx.circle(CX, CY, R_OUT, Paint(0x000000));
-  gfx.ring(CX, CY, RING0, RING1, Paint(0xFFFFFF));
-  // each bar is clipped by the inner circle: arc edge at the far end, straight edge at the text band
-  constexpr int SEG = 10;
-  float pts[2 * (SEG + 3)];
-  for (int i = 0; i < 3; i++) {
-    for (int half = 0; half < 2; half++) {
-      const float sgn = half ? 1.f : -1.f, yGap = half ? GAP_BOT : GAP_TOP;
-      int n = 0;
-      for (int k = 0; k <= SEG; k++) {
-        const float x = BAR_X[i][0] + (BAR_X[i][1] - BAR_X[i][0]) * k / SEG;
-        pts[2 * n] = CX + x; pts[2 * n + 1] = CY + sgn * sqrtf(R_BAR * R_BAR - x * x); n++;
-      }
-      pts[2 * n] = CX + BAR_X[i][1]; pts[2 * n + 1] = CY + yGap; n++;
-      pts[2 * n] = CX + BAR_X[i][0]; pts[2 * n + 1] = CY + yGap; n++;
-      gfx.poly(pts, n, Paint(STRIPE[i]));
-    }
-  }
-  gfx.text(font_logo, LOGO_TEXT, CX + LOGO_TEXT_X0, CY, 0xFFFFFF, -1);
-}
-
 const uint16_t* background(const UiState& s) {
-  if (s.splash1) return bgPlain;
-  const bool d = inDanger(s);
-  switch (s.screen) {
-    case SCREEN_DUAL:   return d ? bgDualD : bgDual;
-    case SCREEN_PEAKS:
-    case SCREEN_COMPARE:
-    case SCREEN_AIR:
-    case SCREEN_POWER:   return d ? bgPlainD : bgPlain;
-    case SCREEN_SPEED:  return d ? bgSpeedD : bgSpeed;
-    case SCREEN_ENGINE: return d ? bgEngineD : bgEngine;
-    default:            return nullptr;   // drawn procedurally
-  }
+  const Background& b = backgroundFor(s.screen);
+  return inDanger(s) ? b.danger : b.normal;
 }
 
 void prepare(const UiState& s) {
   gfx.resetClip();
-  refreshGauges(false);
+  refreshGauges();
+  if (!s.testPattern) ensure(backgroundFor(s.screen), inDanger(s));
   gfx.beginRecord();
   if (s.testPattern) {
     renderTestPattern();
-  } else if (s.splash1) {
-    renderSplash(s);
   } else {
     switch (s.screen) {
       case SCREEN_DUAL:    renderDual(s); break;
@@ -1013,8 +985,7 @@ uint32_t stripHash(int y0, int rows, const UiState& s) {
   h = (h ^ (uint32_t)s.screen) * 16777619u;
   // Background addresses stay the same when rebuilt in place. Both frame
   // buffers must miss their old hashes when this screen is next drawn.
-  if (s.screen == SCREEN_DUAL) h = (h ^ dualVersion) * 16777619u;
-  if (s.screen == SCREEN_ENGINE) h = (h ^ engineVersion) * 16777619u;
+  h = (h ^ backgroundFor(s.screen).version) * 16777619u;
   return h;
 }
 
