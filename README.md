@@ -6,7 +6,7 @@ with a wireless tilt sensor and a companion iPhone app.** Built for a 2005 Toyot
 insert for its speedometer pod), but the inclinometer and GPS speed work in any vehicle, and the
 OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired to the OBD port.
 
-![TrailDash screens: speed with gear, roll/pitch inclinometer, engine gauges, speedometer check](docs/hero.png)
+![TrailDash screens: speed with gear, roll/pitch inclinometer, engine gauges, speedometer check, power station, air bag pressure](docs/hero.png)
 
 ## Features
 
@@ -335,6 +335,9 @@ tools/preview/build.sh     # renders all screens to preview/*.png
 checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, tilt and
 controls, air pressure, trips and fuel, OBD replies, pairing, the EcoFlow frames, and the app's status, pairing
 and car log logic (Swift, macOS).
+
+The picture at the top of this page is made from those renders:
+`enclosure/.venv/bin/python tools/gen_hero.py`.
 
 Fonts: Roboto / Roboto Condensed (Apache 2.0), regenerated with `swift tools/gen_fonts.swift > src/fonts_data.h`.
 
