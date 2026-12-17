@@ -308,6 +308,9 @@ bottom of the app's Device Settings.
 - `ble.cpp` — NimBLE peripheral; the phone writes GPS packets to it. Initialised before the display
   (the BT stack touches NVS flash), no bonding, so nothing is written to flash afterwards.
   `pairing.cpp` decides which phone and sensors it listens to (see [Pairing](#pairing)).
+- `obd.cpp` — the CAN driver and the polling task; `obd_proto.cpp` — what the replies mean: putting
+  single and multi-frame answers together with their deadlines, the mode-01 values, the Toyota
+  gear and selector blocks.
 - `trip.cpp` — trips, odometer, fuel use and the car-vs-GPS comparison, from the OBD speed, the GPS
   speed and the mass airflow.
 - `main.cpp` — the tasks: sensors (250 Hz tilt filter, touch, alarm) and rendering, both watched by
@@ -330,7 +333,7 @@ tools/preview/build.sh     # renders all screens to preview/*.png
 
 `tools/preview/check.sh` renders them into a temporary directory and compares the pixels with the
 checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, tilt and
-controls, air pressure, trips and fuel, pairing, the EcoFlow frames, and the app's status, pairing
+controls, air pressure, trips and fuel, OBD replies, pairing, the EcoFlow frames, and the app's status, pairing
 and car log logic (Swift, macOS).
 
 Fonts: Roboto / Roboto Condensed (Apache 2.0), regenerated with `swift tools/gen_fonts.swift > src/fonts_data.h`.

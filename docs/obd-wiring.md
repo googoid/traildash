@@ -38,7 +38,9 @@ the 2005 4Runner). Older K-line / J1850 cars don't work this way.
 - The `Rs` pin is tied to GND on these boards (full speed): leave it.
 - Status on the engine screen: **IGNITION OFF?** = nothing answers (car off, or CAN-H/L not
   connected), **CAN BUS ERROR** = bus off (CAN-H and CAN-L swapped, or a bad connection),
-  **CAN FAILED** = the driver didn't start. Details in `/incl/obd.txt` (serial `o`).
+  **CAN FAILED** = the driver didn't start. Details in `/incl/obd.txt` (serial `o`). Serial `n` prints the CAN
+  controller's counters, how many requests were answered, timed out or refused, and how many frames or log
+  lines were lost.
 - It only sends diagnostic requests (`7DF` / `7E0`) and the reply flow control; at 10 rounds a second
   that is a few percent of the bus. Otherwise it only acknowledges frames, like every node on the bus.
 - **Listen-only** (`can_listen = 1` in config.txt, the default for now): the CAN controller never

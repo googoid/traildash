@@ -1,6 +1,8 @@
 #include "obd.h"
 #include "config.h"
+#include "obd_proto.h"
 #include "settings.h"
+#include "text_ring.h"
 #include <Arduino.h>
 #include <driver/twai.h>
 #include <soc/twai_struct.h>
@@ -16,8 +18,22 @@ static Data data;
 // Everything about the connection goes to Serial and into a buffer that the SD task
 // appends to /incl/obd.txt, so a test drive without a laptop can be read afterwards.
 static constexpr size_t LOG_BUF = 4096;
-static char* logBuf = nullptr;   // PSRAM (internal RAM is short), allocated in begin()
-static size_t logLen = 0;   // guarded by mux
+static TextRing logRing;   // PSRAM (internal RAM is short), allocated in begin(); guarded by mux
+
+// The one reader (the SD task) takes its share: the lock only brackets the bookkeeping, the
+// copy out of PSRAM runs with interrupts on (see text_ring.h).
+static size_t takeFrom(TextRing& ring, char* out, size_t size) {
+  if (!ring.ready()) return 0;
+  portENTER_CRITICAL(&mux);
+  const size_t n = ring.begin(size);
+  portEXIT_CRITICAL(&mux);
+  if (!n) return 0;
+  ring.copy(out, n);
+  portENTER_CRITICAL(&mux);
+  ring.end(n);
+  portEXIT_CRITICAL(&mux);
+  return n;
+}
 
 static void olog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void olog(const char* fmt, ...) {
@@ -32,26 +48,24 @@ static void olog(const char* fmt, ...) {
   char ts[16];
   int t = snprintf(ts, sizeof ts, "%8.1f ", millis() * 1e-3f);
   portENTER_CRITICAL(&mux);
-  if (logBuf && logLen + t + n < LOG_BUF) {   // full: drop (the SD task empties it every few seconds)
-    memcpy(logBuf + logLen, ts, t);
-    memcpy(logBuf + logLen + t, line, n);
-    logLen += t + n;
-  }
+  logRing.push(ts, t, line, n);   // full: dropped and counted (the SD task empties it every few seconds)
   portEXIT_CRITICAL(&mux);
 }
 
-size_t takeLog(char* out, size_t size) {
-  portENTER_CRITICAL(&mux);
-  size_t n = logLen < size ? logLen : size;
-  if (n) memcpy(out, logBuf, n);
-  memmove(logBuf, logBuf + n, logLen - n);
-  logLen -= n;
-  portEXIT_CRITICAL(&mux);
-  return n;
-}
+size_t takeLog(char* out, size_t size) { return takeFrom(logRing, out, size); }
 
 static void setState(State s) {
   portENTER_CRITICAL(&mux);
+  data.state = s;
+  portEXIT_CRITICAL(&mux);
+}
+
+// The car is gone, or just found again: nothing read before counts as current. Without this
+// a value up to 20 s old (the voltage) would show next to fresh ones after a quick restart.
+static void clearValues() {
+  portENTER_CRITICAL(&mux);
+  const State s = data.state;
+  data = Data();
   data.state = s;
   portEXIT_CRITICAL(&mux);
 }
@@ -70,6 +84,14 @@ static const char* volatile where = "start";   // for printStatus
 static volatile uint32_t whereMs = 0;
 static void at(const char* w) { where = w; whereMs = millis(); }
 
+// How the requests went since power-up, and what the receive queue lost (serial 'n', obd.txt).
+static struct {
+  uint32_t requests, answered, timeouts, refused, notSent;
+} stats;
+static uint32_t rxLost = 0;   // rx_missed + rx_overrun as last reported
+
+static TextRing probeRing, canRing;
+
 void printStatus() {
   twai_status_info_t s = {};
   esp_err_t e = twai_get_status_info(&s);
@@ -79,6 +101,11 @@ void printStatus() {
                 (unsigned long)s.tx_error_counter, (unsigned long)s.rx_error_counter, (unsigned long)s.bus_error_count,
                 (unsigned long)s.arb_lost_count, (unsigned long)s.tx_failed_count, (unsigned long)s.msgs_to_rx,
                 (unsigned long)s.rx_missed_count);
+  Serial.printf("[obd] requests %lu: %lu answered, %lu timed out, %lu refused or broken, %lu not sent; rx overruns %lu; "
+                "log lines dropped: diagnostics %lu, probe %lu, bus %lu\n", (unsigned long)stats.requests,
+                (unsigned long)stats.answered, (unsigned long)stats.timeouts, (unsigned long)stats.refused,
+                (unsigned long)stats.notSent, (unsigned long)s.rx_overrun_count, (unsigned long)logRing.dropped(),
+                (unsigned long)probeRing.dropped(), (unsigned long)canRing.dropped());
   // last captured bus error (SJA1000 ECC): type, direction, frame segment
   const uint32_t ecc = TWAI.error_code_capture_reg.val;
   static const char* const type[4] = {"bit", "form", "stuff", "other"};
@@ -93,7 +120,9 @@ void printStatus() {
 // Diagnostic IDs (ISO 15765-4, 11 bit): requests to 7DF (every ECU) or 7E0..7E7 (one ECU),
 // replies from 7E8..7EF (= request ID + 8). The hardware filter only lets the replies in,
 // so the car's own broadcast traffic never reaches the queue.
-static constexpr uint32_t ID_FUNCTIONAL = 0x7DF, ID_REPLY_MIN = 0x7E8, ID_REPLY_MAX = 0x7EF;
+using obdproto::ID_FUNCTIONAL;
+using obdproto::ID_REPLY_MIN;
+using obdproto::ID_REPLY_MAX;
 
 static bool canBegin() {
   const bool listen = cfg.canListen;
@@ -168,72 +197,43 @@ static uint32_t ecuRx = 0;   // the engine computer's reply ID once found (7E8 n
 // One request (single frame, up to 7 bytes) -> the reply payload (SID + 0x40 ...) in `out`.
 // Multi-frame replies (ISO-TP first frame + consecutive frames) are put together; flow
 // control goes back to the replying ECU. Returns the payload length, 0 = no (complete) answer.
+// Which frames count, their lengths and every deadline: obdproto::Reply.
 static int request(const uint8_t* req, int n, uint8_t* out, int cap, uint32_t timeoutMs = OBD_REPLY_TIMEOUT_MS) {
   at("request");
   uint8_t f[8] = {(uint8_t)n};
   memcpy(f + 1, req, n);
   drain();
-  if (!sendFrame(ecuRx ? ecuRx - 8 : ID_FUNCTIONAL, f, 8)) return 0;
-  const uint8_t sid = req[0] + 0x40;
-  uint32_t t0 = millis(), wait = timeoutMs;
-  int total = 0, got = 0;
-  uint8_t seq = 0;
-  uint32_t from = 0;
+  stats.requests++;
+  if (!sendFrame(ecuRx ? ecuRx - 8 : ID_FUNCTIONAL, f, 8)) { stats.notSent++; return 0; }
+  obdproto::Reply reply(req, n, ecuRx, out, cap, millis(), timeoutMs);
   twai_message_t m;
   for (;;) {
-    const uint32_t el = millis() - t0;
-    if (el >= wait || twai_receive(&m, pdMS_TO_TICKS(wait - el)) != ESP_OK) break;
-    if (m.extd || m.rtr || m.data_length_code < 2) continue;
-    if (ecuRx ? m.identifier != ecuRx : (m.identifier < ID_REPLY_MIN || m.identifier > ID_REPLY_MAX)) continue;
-    if (from && m.identifier != from) continue;   // mid multi-frame: only that ECU
-    const uint8_t* d = m.data;
-    const uint8_t pci = d[0] >> 4;
-    if (!total && pci == 0) {   // single frame
-      int len = d[0] & 0x0F;
-      if (len < 1 || len > 7) continue;
-      if (d[1] == 0x7F && d[2] == req[0]) {   // negative response
-        if (d[3] == 0x78) { t0 = millis(); wait = 5000; continue; }   // "response pending"
+    const uint32_t left = reply.remaining(millis());
+    if (!left || twai_receive(&m, pdMS_TO_TICKS(left)) != ESP_OK) break;
+    switch (reply.feed(millis(), m.identifier, m.data, m.data_length_code, m.extd, m.rtr)) {
+      case obdproto::Reply::DONE:
+        if (!ecuRx) ecuRx = reply.from();
+        stats.answered++;
+        return reply.length();
+      case obdproto::Reply::FAILED:
+        stats.refused++;
         return 0;
+      case obdproto::Reply::FLOW: {
+        static const uint8_t fc[8] = {0x30, 0x00, 0x00};   // continue, no block limit, no gap
+        if (!sendFrame(reply.from() - 8, fc, 8)) { stats.notSent++; return 0; }
+        break;
       }
-      if (d[1] != sid || (n >= 2 && d[2] != req[1])) continue;   // someone else's reply
-      len = len < cap ? len : cap;
-      memcpy(out, d + 1, len);
-      if (!ecuRx) ecuRx = m.identifier;
-      return len;
-    }
-    if (!total && pci == 1) {   // first frame: 12-bit length, 6 data bytes
-      total = (d[0] & 0x0F) << 8 | d[1];
-      if (total < 7 || d[2] != sid || (n >= 2 && d[3] != req[1])) { total = 0; continue; }
-      from = m.identifier;
-      got = 0;
-      for (int i = 2; i < 8; i++) if (got < cap) out[got++] = d[i]; else got++;
-      static const uint8_t fc[8] = {0x30, 0x00, 0x00};   // continue, no block limit, no gap
-      if (!sendFrame(from - 8, fc, 8)) return 0;
-      seq = 1;
-      t0 = millis(); wait = OBD_REPLY_TIMEOUT_MS;
-      continue;
-    }
-    if (total && pci == 2) {   // consecutive frame
-      if ((d[0] & 0x0F) != (seq & 0x0F)) return 0;   // lost a frame
-      seq++;
-      for (int i = 1; i < 8 && got < total; i++) { if (got < cap) out[got] = d[i]; got++; }
-      if (got >= total) {
-        if (!ecuRx) ecuRx = from;
-        return total < cap ? total : cap;
-      }
-      t0 = millis();
+      default:
+        break;
     }
   }
+  stats.timeouts++;
   return 0;
 }
 
 // ------------------------------------------------------------------ mode 01
 static uint8_t supported[12];   // bitmap of mode-01 PIDs 0x01..0x60 (bit for PID p at [(p-1)/8])
-static bool isSupported(uint8_t pid) {
-  if (pid == 0) return true;
-  uint8_t i = pid - 1;
-  return i < 96 && (supported[i / 8] & (0x80 >> (i % 8)));
-}
+static bool isSupported(uint8_t pid) { return obdproto::pidSupported(supported, pid); }
 
 // 0100: does anything answer, and which ECU is the engine? Functional request: every OBD ECU
 // may reply. Listen for the whole window and prefer 7E8 (the engine by convention).
@@ -291,23 +291,22 @@ static void store(float& v, uint32_t& ms, float x) {
   portEXIT_CRITICAL(&mux);
 }
 
-// Read one PID; false on no answer (an unsupported PID counts as fine).
+// Read one PID; false on no (usable) answer (an unsupported PID counts as fine).
 static bool poll(uint8_t pid) {
   if (!isSupported(pid)) return true;
   const uint8_t q[2] = {0x01, pid};
   uint8_t b[8];
-  const int need = (pid == 0x0C || pid == 0x10 || pid == 0x42) ? 4 : 3;
-  if (request(q, 2, b, sizeof b) < need) return false;
-  const uint8_t A = b[2], B = b[3];
+  float v;
+  if (!obdproto::decodePid(pid, b, request(q, 2, b, sizeof b), v)) return false;
   switch (pid) {
-    case 0x0D: store(data.speedKmh, data.speedMs, A); break;
-    case 0x0C: store(data.rpm, data.rpmMs, (A * 256 + B) / 4.f); break;
-    case 0x05: store(data.coolantC, data.coolantMs, A - 40.f); break;
-    case 0x0F: store(data.intakeC, data.intakeMs, A - 40.f); break;
-    case 0x04: store(data.loadPct, data.loadMs, A * 100.f / 255.f); break;
-    case 0x11: store(data.throttlePct, data.throttleMs, A * 100.f / 255.f); break;
-    case 0x10: store(data.mafGs, data.mafMs, (A * 256 + B) / 100.f); break;
-    case 0x42: store(data.volts, data.voltsMs, (A * 256 + B) / 1000.f); break;
+    case 0x0D: store(data.speedKmh, data.speedMs, v); break;
+    case 0x0C: store(data.rpm, data.rpmMs, v); break;
+    case 0x05: store(data.coolantC, data.coolantMs, v); break;
+    case 0x0F: store(data.intakeC, data.intakeMs, v); break;
+    case 0x04: store(data.loadPct, data.loadMs, v); break;
+    case 0x11: store(data.throttlePct, data.throttleMs, v); break;
+    case 0x10: store(data.mafGs, data.mafMs, v); break;
+    case 0x42: store(data.volts, data.voltsMs, v); break;
   }
   return true;
 }
@@ -318,9 +317,7 @@ static bool poll(uint8_t pid) {
 // by probing). The selector comes from blocks 21E6 and 21D9 (see toyotaStep). With cfg.obdProbe,
 // these blocks are logged to probe.txt whenever they change, with speed, rpm, throttle, gear
 // and selector.
-static constexpr size_t PROBE_BUF = 16384;
-static char* probeBuf = nullptr;   // PSRAM; guarded by mux
-static size_t probeLen = 0;
+static constexpr size_t PROBE_BUF = 16384;   // probeRing: PSRAM; guarded by mux
 
 static void plog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void plog(const char* fmt, ...) {
@@ -335,23 +332,11 @@ static void plog(const char* fmt, ...) {
   int t = snprintf(ts, sizeof ts, "%9.2f ", millis() * 1e-3f);
   Serial.printf("[probe] %s%s", ts, line);   // live too: watch it over USB while testing in the car
   portENTER_CRITICAL(&mux);
-  if (probeBuf && probeLen + t + n < PROBE_BUF) {
-    memcpy(probeBuf + probeLen, ts, t);
-    memcpy(probeBuf + probeLen + t, line, n);
-    probeLen += t + n;
-  }
+  probeRing.push(ts, t, line, n);
   portEXIT_CRITICAL(&mux);
 }
 
-size_t takeProbe(char* out, size_t size) {
-  portENTER_CRITICAL(&mux);
-  size_t n = probeLen < size ? probeLen : size;
-  if (n) memcpy(out, probeBuf, n);
-  memmove(probeBuf, probeBuf + n, probeLen - n);
-  probeLen -= n;
-  portEXIT_CRITICAL(&mux);
-  return n;
-}
+size_t takeProbe(char* out, size_t size) { return takeFrom(probeRing, out, size); }
 
 static bool toyota = false;    // engine ECU (7E8) answers 21DA
 
@@ -363,10 +348,11 @@ static int readBlock(uint8_t lid, uint8_t* b, int cap) {
 
 // 21DA byte A -> gear (1..5)
 static bool readGear(uint8_t* b, int cap, int* len) {
-  *len = readBlock(0xDA, b, cap);
-  if (*len < 3) return false;
+  *len = readBlock(obdproto::toyota::BLOCK_GEAR, b, cap);
+  const uint8_t gear = obdproto::toyota::gear(b, *len);
+  if (!gear) return false;
   portENTER_CRITICAL(&mux);
-  data.gear = b[2]; data.gearMs = millis();
+  data.gear = gear; data.gearMs = millis();
   portEXIT_CRITICAL(&mux);
   return true;
 }
@@ -378,23 +364,8 @@ static void detectToyota() {
   if (toyota) olog("[obd] Toyota gear (21DA) available\n");
 }
 
-// Selector (found by moving the lever through P R N D 4 3 2 L, parked, engine running):
-//   21E6 byte A bit 0x10 set -> P or N (neutral start switch; the ECU has no separate P input,
-//                               no block tells P from N). Bit 0x04 is the brake pedal.
-//   21D9 bytes C, D (multi-frame; frame 1 holds the gearbox temperature):
-//     R 04 00   D 00 04   4 00 06   3 00 01   2 02 00   L 03 00
+// The selector comes from 21E6 and, out of P / N, 21D9: see obdproto::toyota.
 static uint32_t hashDA = 0, hashE6 = 0, hashD9 = 0;
-
-// 21D9 bytes C, D -> 'R' 'D' '4' '3' '2' 'L', 0 = no lever switch closed (between positions)
-static char rangeFromD9(uint8_t c, uint8_t d) {
-  if (c == 0x04) return 'R';
-  if (c == 0x03) return 'L';
-  if (c == 0x02) return '2';
-  if (d & 0x02) return '4';
-  if (d & 0x04) return 'D';
-  if (d & 0x01) return '3';
-  return 0;
-}
 
 static void logBlock(uint8_t lid, uint32_t& hash, const uint8_t* b, int n) {
   if (!cfg.obdProbe) return;
@@ -412,23 +383,36 @@ static void logBlock(uint8_t lid, uint32_t& hash, const uint8_t* b, int n) {
 }
 
 static void toyotaStep() {
+  namespace ty = obdproto::toyota;
   uint8_t b[64];
   int n;
-  if (readGear(b, sizeof b, &n)) logBlock(0xDA, hashDA, b, n);
-  n = readBlock(0xE6, b, sizeof b);
-  if (n < 3) return;
-  logBlock(0xE6, hashE6, b, n);
+  if (readGear(b, sizeof b, &n)) logBlock(ty::BLOCK_GEAR, hashDA, b, n);
+  n = readBlock(ty::BLOCK_SWITCHES, b, sizeof b);
+  const ty::Switches sw = ty::switches(b, n);
+  if (sw == ty::SW_INVALID) return;
+  logBlock(ty::BLOCK_SWITCHES, hashE6, b, n);
   char sel = 'N';
-  if (!(b[2] & 0x10)) {
-    n = readBlock(0xD9, b, sizeof b);
+  if (sw == ty::SW_IN_RANGE) {
+    n = readBlock(ty::BLOCK_RANGE, b, sizeof b);
     if (n < 6) return;
-    logBlock(0xD9, hashD9, b, n);
-    sel = rangeFromD9(b[4], b[5]);   // 61 D9 A B C D
+    logBlock(ty::BLOCK_RANGE, hashD9, b, n);
+    sel = ty::range(b, n);
     if (!sel) return;   // lever between positions: keep the last one
   }
   portENTER_CRITICAL(&mux);
   data.selector = sel; data.selectorMs = millis();
   portEXIT_CRITICAL(&mux);
+}
+
+// The receive queue overflowing means replies were lost before the task read them.
+static void logRxLost() {
+  twai_status_info_t s;
+  if (twai_get_status_info(&s) != ESP_OK) return;
+  const uint32_t lost = s.rx_missed_count + s.rx_overrun_count;
+  if (lost != rxLost)
+    olog("[obd] receive queue lost %lu frames (missed %lu, overrun %lu in total)\n", (unsigned long)(lost - rxLost),
+         (unsigned long)s.rx_missed_count, (unsigned long)s.rx_overrun_count);
+  rxLost = lost;
 }
 
 static void logStatus() {
@@ -597,26 +581,14 @@ static void sniff() {
 // is logged to /incl/can.txt as "seconds ID len data" (unchanged repeats are only counted), with a
 // summary in obd.txt every 10 s. Meant for finding the car's own speed / rpm frames.
 static constexpr size_t CAN_BUF = 64 * 1024;
-static char* canBuf = nullptr;   // PSRAM, allocated in begin() when listening
-static size_t canLen = 0;        // guarded by mux
-static uint32_t canDropped = 0;  // lines lost because the SD task was behind (or no card)
+// canRing: PSRAM, allocated in begin() when listening; guarded by mux. Its dropped() counts the
+// lines lost because the SD task was behind (or no card).
 
-size_t takeCan(char* out, size_t size) {
-  portENTER_CRITICAL(&mux);
-  size_t n = canLen < size ? canLen : size;
-  if (n) {
-    memcpy(out, canBuf, n);
-    memmove(canBuf, canBuf + n, canLen - n);
-    canLen -= n;
-  }
-  portEXIT_CRITICAL(&mux);
-  return n;
-}
+size_t takeCan(char* out, size_t size) { return takeFrom(canRing, out, size); }
 
 static void canLine(const char* line, int n) {
   portENTER_CRITICAL(&mux);
-  if (canBuf && canLen + n <= CAN_BUF) { memcpy(canBuf + canLen, line, n); canLen += n; }
-  else canDropped++;
+  canRing.push(line, n);
   portEXIT_CRITICAL(&mux);
 }
 
@@ -680,7 +652,7 @@ static void listenTask() {
       twai_get_status_info(&s);
       olog("[obd] listen: %.0f frames/s, %d IDs, %.0f logged/s; rx errors %lu, bus errors %lu, rx missed %lu, "
            "SD lines dropped %lu%s\n", frames / dt, nIds, logged / dt, (unsigned long)s.rx_error_counter,
-           (unsigned long)s.bus_error_count, (unsigned long)s.rx_missed_count, (unsigned long)canDropped,
+           (unsigned long)s.bus_error_count, (unsigned long)s.rx_missed_count, (unsigned long)canRing.dropped(),
            frames ? "" : " - bus silent: ignition off, or CAN-H / CAN-L not connected");
       frames = logged = 0;
       if (overflowIds) { olog("[obd] listen: %lu frames of IDs beyond the first %d\n", (unsigned long)overflowIds, MAXID); overflowIds = 0; }
@@ -738,6 +710,8 @@ static void task(void*) {
       live = true;
       fails = 0;
       attempts = 0;
+      clearValues();
+      hashDA = hashE6 = hashD9 = 0;   // the probe log shows each block again after a restart
       setState(OBD_LIVE);
       detectToyota();
       if (cfg.obdProbe) plog("[probe] car answering on %03lX%s\n", (unsigned long)ecuRx, toyota ? ", gear from 21DA" : "");
@@ -754,10 +728,11 @@ static void task(void*) {
     fails = ok ? 0 : fails + 1;
     if (fails >= 5) {   // car stopped answering (engine off?) -> search again
       olog("[obd] car stopped answering\n");
+      clearValues();
       live = false;
       continue;
     }
-    if (millis() - lastLog > 2000) { lastLog = millis(); logStatus(); }
+    if (millis() - lastLog > 2000) { lastLog = millis(); logStatus(); logRxLost(); }
     at("round pause");
     const uint32_t dt = millis() - t0;
     vTaskDelay(pdMS_TO_TICKS(dt < OBD_ROUND_MS ? OBD_ROUND_MS - dt : 1));
@@ -767,9 +742,10 @@ static void task(void*) {
 // Stack in PSRAM (internal RAM is short). The task does no flash access itself; while the
 // display pauses for a flash write (no SD card) it is simply not scheduled.
 void begin() {
-  logBuf = (char*)heap_caps_malloc(LOG_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (cfg.obdProbe) probeBuf = (char*)heap_caps_malloc(PROBE_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (cfg.canListen) canBuf = (char*)heap_caps_malloc(CAN_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  const auto psram = [](size_t n) { return (char*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
+  logRing.init(psram(LOG_BUF), LOG_BUF);
+  if (cfg.obdProbe) probeRing.init(psram(PROBE_BUF), PROBE_BUF);
+  if (cfg.canListen) canRing.init(psram(CAN_BUF), CAN_BUF);
   if (!canBegin()) { setState(OBD_CAN_FAILED); return; }
   xTaskCreatePinnedToCoreWithCaps(task, "obd", 6144, nullptr, 2, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }

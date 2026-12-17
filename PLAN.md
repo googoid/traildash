@@ -72,9 +72,13 @@ its tests and the updated checklist. Explain why the change is needed.
   clock wraparound. Keep the same unit's advertised charge for up to two minutes.
 - [ ] Check sensor initialization, recover from repeated read failures and record
   timing gaps. Add opt-in binary IMU replay before changing filter tuning.
-- [ ] Validate OBD response lengths and deadlines, reset stale values on rediscovery
-  and isolate Toyota decoding. Use captured replies for tests. Measure queue drops
-  and replace large PSRAM shifts inside critical sections.
+- [x] Validate OBD response lengths and deadlines, reset stale values on rediscovery
+  and isolate Toyota decoding (`obd_proto.cpp`). Host tests feed it frames: the
+  4Runner's PID list and the recorded lever values, short, foreign and lost frames,
+  endless "response pending". Count requests and receive-queue losses (serial `n`,
+  `obd.txt`). The log buffers are rings read outside the critical section.
+- [ ] Replay a raw `probe.txt` / `can.txt` capture from the car through the OBD
+  tests (none is in the repository; the tests use the values written down from it).
 - [ ] Handle failed task, display and buffer initialization. Record DMA headroom,
   task stack margins, queue overflow and SD latency under simultaneous load.
 
@@ -139,5 +143,9 @@ callbacks and persistence across power loss still need bench testing.
 - [ ] Confirm the watchdog never fires in normal use (level save without a card,
   background rebuilds, printing a 256 KB log over serial) and that the firmware
   revision shows at boot, in `obd.txt` and in the app.
+- [ ] In the car with `can_listen = 0`: speed, rpm, gear and selector as before;
+  ignition off and on again shows "--" until fresh values arrive; serial `n` after
+  a drive shows few timeouts and no receive-queue losses; `obd.txt`, `probe.txt`
+  and (listen mode) `can.txt` are complete.
 - [ ] Verify phone background reconnect, offline saves and notifications on a real
   phone. Test CAN changes on an isolated bench before vehicle validation.
