@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect width="1600" height="900" fill="#fbfcfd"/>
+<text x="60" y="56" font-size="32" fill="#1f2933" text-anchor="start" font-weight="700">OBD wiring: CAN transceiver</text>
+<polyline points="380,270 760,270" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="470" y="256" font-size="20" fill="#d92d20" text-anchor="middle" font-weight="700">3.3 V</text>
+<polyline points="380,390 760,390" fill="none" stroke="#12805c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="470" y="376" font-size="17" fill="#12805c" text-anchor="middle" font-weight="400">CAN TX</text>
+<polyline points="380,510 760,510" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="680" y="496" font-size="17" fill="#7c3aed" text-anchor="middle" font-weight="400">CAN RX</text>
+<polyline points="380,630 760,630" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="470" y="616" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">ground</text>
+<circle cx="620" cy="270" r="7" fill="#d92d20"/>
+<polyline points="620,270 620,298" fill="none" stroke="#d92d20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="606" y="298" width="28" height="64" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<polyline points="620,362 620,390" fill="none" stroke="#12805c" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="620" cy="390" r="7" fill="#12805c"/>
+<text x="646" y="326" font-size="20" fill="#1f2933" text-anchor="start" font-weight="700">10k</text>
+<text x="646" y="348" font-size="16" fill="#1f2933" text-anchor="start" font-weight="400">pull-up</text>
+<rect x="470" y="496" width="90" height="28" rx="5" fill="#fff7e0" stroke="#1f2933" stroke-width="3"/>
+<text x="515" y="486" font-size="20" fill="#1f2933" text-anchor="middle" font-weight="700">1k</text>
+<polyline points="1040,390 1290,390" fill="none" stroke="#b45309" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1040,510 1290,510" fill="none" stroke="#1d5fbf" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1040,630 1290,630" fill="none" stroke="#1f2933" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1165" y="376" font-size="17" fill="#b45309" text-anchor="middle" font-weight="400">CAN-H</text>
+<text x="1165" y="496" font-size="17" fill="#1d5fbf" text-anchor="middle" font-weight="400">CAN-L</text>
+<text x="1165" y="444" font-size="16" fill="#1f2933" text-anchor="middle" font-weight="400">twisted together,</text>
+<text x="1165" y="466" font-size="16" fill="#1f2933" text-anchor="middle" font-weight="400">under 1 m</text>
+<text x="1165" y="616" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">ground</text>
+<rect x="60" y="120" width="320" height="580" rx="14" fill="#e8f0fe" stroke="#1d5fbf" stroke-width="2.5"/>
+<text x="220.0" y="166" font-size="24" fill="#1f2933" text-anchor="middle" font-weight="700">TrailDash display</text>
+<text x="220.0" y="194" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">Waveshare 2.8C, 4-pin UART header</text>
+<rect x="371" y="261" width="18" height="18" rx="4" fill="#fff" stroke="#d92d20" stroke-width="3.5"/>
+<text x="358" y="277" font-size="22" fill="#1f2933" text-anchor="end" font-weight="700">3V3</text>
+<rect x="371" y="381" width="18" height="18" rx="4" fill="#fff" stroke="#12805c" stroke-width="3.5"/>
+<text x="358" y="397" font-size="22" fill="#1f2933" text-anchor="end" font-weight="700">GPIO44</text>
+<text x="358" y="420" font-size="16" fill="#1f2933" text-anchor="end" font-weight="400">header pin RXD</text>
+<rect x="371" y="501" width="18" height="18" rx="4" fill="#fff" stroke="#7c3aed" stroke-width="3.5"/>
+<text x="358" y="517" font-size="22" fill="#1f2933" text-anchor="end" font-weight="700">GPIO43</text>
+<text x="358" y="540" font-size="16" fill="#1f2933" text-anchor="end" font-weight="400">header pin TXD</text>
+<rect x="371" y="621" width="18" height="18" rx="4" fill="#fff" stroke="#1f2933" stroke-width="3.5"/>
+<text x="358" y="637" font-size="22" fill="#1f2933" text-anchor="end" font-weight="700">GND</text>
+<rect x="760" y="120" width="280" height="580" rx="14" fill="#e9f7f0" stroke="#12805c" stroke-width="2.5"/>
+<text x="900.0" y="166" font-size="24" fill="#1f2933" text-anchor="middle" font-weight="700">SN65HVD230</text>
+<text x="900.0" y="194" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">CAN transceiver board</text>
+<rect x="751" y="261" width="18" height="18" rx="4" fill="#fff" stroke="#d92d20" stroke-width="3.5"/>
+<text x="782" y="277" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">3V3</text>
+<rect x="751" y="381" width="18" height="18" rx="4" fill="#fff" stroke="#12805c" stroke-width="3.5"/>
+<text x="782" y="397" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">CTX</text>
+<rect x="751" y="501" width="18" height="18" rx="4" fill="#fff" stroke="#7c3aed" stroke-width="3.5"/>
+<text x="782" y="517" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">CRX</text>
+<rect x="751" y="621" width="18" height="18" rx="4" fill="#fff" stroke="#1f2933" stroke-width="3.5"/>
+<text x="782" y="637" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">GND</text>
+<rect x="1031" y="381" width="18" height="18" rx="4" fill="#fff" stroke="#b45309" stroke-width="3.5"/>
+<text x="1018" y="397" font-size="22" fill="#1f2933" text-anchor="end" font-weight="700">CANH</text>
+<rect x="1031" y="501" width="18" height="18" rx="4" fill="#fff" stroke="#1d5fbf" stroke-width="3.5"/>
+<text x="1018" y="517" font-size="22" fill="#1f2933" text-anchor="end" font-weight="700">CANL</text>
+<rect x="1031" y="621" width="18" height="18" rx="4" fill="#fff" stroke="#1f2933" stroke-width="3.5"/>
+<text x="1018" y="637" font-size="22" fill="#1f2933" text-anchor="end" font-weight="700">GND</text>
+<text x="900.0" y="444" font-size="16" fill="#d92d20" text-anchor="middle" font-weight="700">remove the 120 Ω</text>
+<text x="900.0" y="466" font-size="16" fill="#d92d20" text-anchor="middle" font-weight="700">terminator (R2, “121”)</text>
+<rect x="1290" y="120" width="250" height="580" rx="14" fill="#eef1f4" stroke="#1f2933" stroke-width="2.5"/>
+<text x="1415.0" y="166" font-size="24" fill="#1f2933" text-anchor="middle" font-weight="700">OBD-II plug</text>
+<text x="1415.0" y="194" font-size="17" fill="#1f2933" text-anchor="middle" font-weight="400">under the dashboard</text>
+<rect x="1281" y="381" width="18" height="18" rx="4" fill="#fff" stroke="#b45309" stroke-width="3.5"/>
+<text x="1312" y="397" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">pin 6</text>
+<text x="1312" y="420" font-size="16" fill="#1f2933" text-anchor="start" font-weight="400">CAN-H</text>
+<rect x="1281" y="501" width="18" height="18" rx="4" fill="#fff" stroke="#1d5fbf" stroke-width="3.5"/>
+<text x="1312" y="517" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">pin 14</text>
+<text x="1312" y="540" font-size="16" fill="#1f2933" text-anchor="start" font-weight="400">CAN-L</text>
+<rect x="1281" y="621" width="18" height="18" rx="4" fill="#fff" stroke="#1f2933" stroke-width="3.5"/>
+<text x="1312" y="637" font-size="22" fill="#1f2933" text-anchor="start" font-weight="700">pin 5</text>
+<text x="1312" y="660" font-size="16" fill="#1f2933" text-anchor="start" font-weight="400">signal ground</text>
+<rect x="60" y="760" width="1480" height="110" rx="12" fill="#fff4e5" stroke="#e09b2d" stroke-width="2"/>
+<text x="84" y="797" font-size="20" fill="#1f2933" text-anchor="start" font-weight="700">The pins are swapped on purpose: CAN transmits on the header's RXD pin, so the boot log on TXD never reaches the car's bus.</text>
+<text x="84" y="829" font-size="20" fill="#1f2933" text-anchor="start" font-weight="400">Power the display through its USB-C port, not the one marked UART: that one disconnects the header.</text>
+<text x="84" y="857" font-size="20" fill="#1f2933" text-anchor="start" font-weight="400">Never connect OBD pin 16 (+12 V). The cheap blue GY-230 boards only receive: use a genuine SN65HVD230 or a TJA1051T/3.</text>
+</svg>

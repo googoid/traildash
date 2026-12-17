@@ -8,17 +8,7 @@ one such as Waveshare's, or a TJA1051T/3 — the cheap blue GY-230 "VP230" board
 listen-only below). CAN, 500 kbit/s, 11-bit IDs — every CAN OBD-II car (US 2008+, many earlier ones,
 the 2005 4Runner). Older K-line / J1850 cars don't work this way.
 
-```
- Waveshare 2.8C (4-pin UART header)  SN65HVD230 board             OBD-II plug (car)
- ───────────────────────────        ────────────────             ─────────────────
- 3V3  ───────────────────────────── 3V3
- GND  ───────────────────────────── GND ──────────────────────── pin 5  signal ground
- GPIO44 (RXD) ──────────┬────────── CTX  (D, driver input)
-                        └─[10 kΩ]── 3V3   (keeps the bus quiet during reset)
- GPIO43 (TXD) ──[1 kΩ]───────────── CRX  (R, receiver output)
-                                    CANH ─────────────────────── pin 6  CAN-H
-                                    CANL ─────────────────────── pin 14 CAN-L
-```
+![Wiring: the display's UART header to the SN65HVD230 board (3V3, GND, GPIO44 to CTX with a 10k pull-up to 3V3, GPIO43 from CRX through 1k), and the board's CANH, CANL and GND to OBD-II pins 6, 14 and 5](obd-wiring.png)
 
 - **Pins are swapped on purpose.** At every reset the ESP32's boot ROM prints its log on GPIO43
   (TXD). On the CAN TX line that would be ~30 ms of garbage on the car's bus, enough to push other
