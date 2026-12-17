@@ -32,6 +32,8 @@ struct DeviceConfig: Equatable {
     var protocolVersion: Int { Int(values[Key.version] ?? "") ?? 0 }
     var hasCard: Bool { bool(Key.card) }
     var hadCardError: Bool { values["sd_error"] == "1" }
+    /// The git revision the firmware was built from; nil on firmware that doesn't say.
+    var firmware: String? { values["fw"] }
     var sensorLive: Bool { bool(Key.sensor) }
     var levelSet: Bool { bool(Key.level) }
     var leveling: Bool { bool(Key.leveling) }

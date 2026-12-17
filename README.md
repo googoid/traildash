@@ -377,6 +377,10 @@ Without a card reader, over USB serial: `s` lists the files, `o` prints the end 
 `c21` prints drive log 21, `v` prints the current screen, trips, fuel and comparison totals.
 `t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `a` the air bag sensors, `y` the boot timing, `u<digits>` sets `ecoflow_user`.
 
+The firmware reports the git revision it was built from (`3016e4e`, or `3016e4e-dirty` with uncommitted
+changes): in the first serial line after power-up, at each power-up in `/incl/obd.txt`, and at the
+bottom of the app's Device Settings.
+
 ## How it works
 
 - `tilt.cpp` — complementary tilt filter. The gyro turns the reading instantly when the car really

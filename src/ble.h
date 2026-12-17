@@ -13,6 +13,7 @@
 //          level_result=idle|running|applied|interrupted|timeout (last attempt, read-only),
 //          "odo=<km>" (total distance, 0.1 km),
 //          sd_error=0|1 (config load or SD write failed since boot, read-only),
+//          "fw=<git revision>" (read-only),
 //          then app settings in config.txt syntax
 //          (settings::formatCompact)
 //   write  only the app settings above (can_listen, ecoflow_user and air_* stay local),

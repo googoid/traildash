@@ -33,6 +33,7 @@
 #include "settings.h"
 #include "storage.h"
 #include "trip.h"
+#include "version.h"
 
 // ------------------------------------------------------------------ shared state
 struct Shared {
@@ -678,8 +679,9 @@ static void storageTask(void*) {
   };
   updateLog();
   {
-    char b[48];
-    int n = snprintf(b, sizeof b, "\n=== power-up, drive log %05lu ===\n", (unsigned long)saved.logNo);
+    char b[80];
+    int n = snprintf(b, sizeof b, "\n=== power-up, drive log %05lu, firmware %s ===\n", (unsigned long)saved.logNo,
+                     FW_VERSION_STR);
     storage::appendText("obd.txt", b, n);
     if (cfg.obdProbe) storage::appendText("probe.txt", b, n, 32u << 20);
   }
@@ -754,7 +756,7 @@ static void* psAlloc(size_t n) { return heap_caps_aligned_alloc(64, n, MALLOC_CA
 void setup() {
   bootMark("setup");
   Serial.begin(115200);
-  Serial.printf("\n[boot] TrailDash  PSRAM %u KB free\n", (unsigned)(ESP.getFreePsram() / 1024));
+  Serial.printf("\n[boot] TrailDash %s  PSRAM %u KB free\n", FW_VERSION_STR, (unsigned)(ESP.getFreePsram() / 1024));
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
 
   gfx.beginRecord();   // allocate the display list early so it lands in internal RAM
