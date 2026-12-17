@@ -1,0 +1,153 @@
+import Foundation
+
+// Car log figures (FuelStats, CostStats), typed numbers, the CSV export and service due dates.
+@main
+struct CarLogTest {
+    static var utc: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }()
+
+    static func day(_ y: Int, _ m: Int, _ d: Int, hour: Int = 12) -> Date {
+        utc.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!
+    }
+
+    static func near(_ a: Double?, _ b: Double, _ tol: Double = 1e-9) -> Bool {
+        guard let a else { return false }
+        return abs(a - b) <= tol
+    }
+
+    static func fuel() {
+        typealias Fill = FuelStats.Fill
+        let none = FuelStats([Fill]())
+        precondition(none.fillCount == 0 && none.distanceKm == nil && none.litresPer100km == nil
+            && none.averagePrice == nil && none.lastKm == nil)
+
+        // one fill-up only marks the start
+        let one = FuelStats([Fill(date: day(2026, 1, 1), km: 1000, litres: 60, amd: 12000)])
+        precondition(one.fillCount == 1 && one.distanceKm == nil && one.litresPer100km == nil)
+        precondition(one.totalAMD == 12000 && near(one.averagePrice, 200) && one.lastKm == 1000)
+
+        // given out of order: 1000 km on the 50 + 75 L put in after the first fill-up
+        let fills = [
+            Fill(date: day(2026, 1, 20), km: 2000, litres: 75, amd: 15750),
+            Fill(date: day(2026, 1, 1), km: 1000, litres: 60, amd: 12000),
+            Fill(date: day(2026, 1, 10), km: 1400, litres: 50, amd: 10000),
+        ]
+        let s = FuelStats(fills)
+        precondition(s.fillCount == 3 && s.distanceKm == 1000 && s.lastKm == 2000)
+        precondition(s.litresBurnt == 125 && s.amdBurnt == 25750)
+        precondition(near(s.litresPer100km, 12.5) && near(s.amdPerKm, 25.75))
+        precondition(s.totalAMD == 37750 && s.totalLitres == 185 && near(s.averagePrice, 37750.0 / 185))
+
+        // an odometer that doesn't go up gives no consumption instead of a wrong one
+        let back = FuelStats([Fill(date: day(2026, 1, 1), km: 2000, litres: 60, amd: 1),
+                              Fill(date: day(2026, 1, 2), km: 1500, litres: 60, amd: 1)])
+        precondition(back.distanceKm == nil && back.litresPer100km == nil && back.amdPerKm == nil)
+        let same = FuelStats([Fill(date: day(2026, 1, 1), km: 2000, litres: 60, amd: 1),
+                              Fill(date: day(2026, 1, 2), km: 2000, litres: 60, amd: 1)])
+        precondition(same.distanceKm == nil)
+
+        // a free fill-up (no litres logged) has no price
+        precondition(FuelStats([Fill(date: day(2026, 1, 1), km: 1, litres: 0, amd: 0)]).averagePrice == nil)
+
+        // costs: gas burnt plus what else was paid from the first fill-up on, per km
+        typealias Cost = CostStats.Cost
+        let costs = [
+            Cost(date: day(2025, 12, 20), amd: 50000, series: "service"),   // before the log began
+            Cost(date: day(2026, 1, 1), amd: 12000, series: CostStats.gas),
+            Cost(date: day(2026, 1, 5), amd: 4250, series: "parts"),
+            Cost(date: day(2026, 1, 10), amd: 10000, series: CostStats.gas),
+            Cost(date: day(2026, 1, 20), amd: 15750, series: CostStats.gas),
+        ]
+        let c = CostStats(fuel: s, firstFill: day(2026, 1, 1), costs: costs, now: day(2026, 2, 1), calendar: utc)
+        precondition(c.otherAMD == 54250 && c.thisYearAMD == 42000 && near(c.amdPerKm, 30))
+        let noSpan = CostStats(fuel: one, firstFill: day(2026, 1, 1), costs: costs, now: day(2026, 2, 1), calendar: utc)
+        precondition(noSpan.amdPerKm == nil && noSpan.otherAMD == 54250)
+
+        // monthly chart: the last two months, oldest first, series in name order, nothing from the future
+        let future = costs + [Cost(date: day(2026, 2, 20), amd: 999, series: "parts")]
+        let m = CostStats.monthly(future, months: 2, now: day(2026, 2, 1), calendar: utc)
+        precondition(m == [CostStats.MonthTotal(month: day(2026, 1, 1, hour: 0), series: CostStats.gas, amd: 37750),
+                           CostStats.MonthTotal(month: day(2026, 1, 1, hour: 0), series: "parts", amd: 4250)])
+        precondition(CostStats.monthly(future, months: 3, now: day(2026, 2, 1), calendar: utc).count == 3)
+    }
+
+    static func numbers() {
+        precondition(NumberInput.decimal("52,4") == 52.4 && NumberInput.decimal("52.4") == 52.4)
+        precondition(NumberInput.decimal("1 234,5") == 1234.5 && NumberInput.decimal("1,234.5") == 1234.5)
+        precondition(NumberInput.decimal("1.234,5") == 1234.5 && NumberInput.decimal("0") == 0)
+        precondition(NumberInput.decimal("79 L") == 79 && NumberInput.decimal(",5") == 0.5)
+        precondition(NumberInput.decimal("") == nil && NumberInput.decimal("abc") == nil)
+        precondition(NumberInput.whole("12 500") == 12500 && NumberInput.whole("12,500 AMD") == 12500)
+        precondition(NumberInput.whole("") == nil && NumberInput.whole("-") == nil)
+    }
+
+    static func csv() {
+        precondition(CarLogCSV.field("plain") == "plain" && CarLogCSV.field("a,b") == "\"a,b\"")
+        precondition(CarLogCSV.field("say \"hi\"") == "\"say \"\"hi\"\"\"" && CarLogCSV.field("two\nlines") == "\"two\nlines\"")
+
+        typealias Row = CarLogCSV.Row
+        let rows = [
+            Row(date: day(2026, 1, 10, hour: 9), type: "cost", km: nil, litres: nil, amd: 4250, category: "Parts",
+                station: "", latitude: nil, longitude: nil, note: "belt, \"OEM\""),
+            Row(date: day(2026, 1, 1, hour: 18), type: "fill-up", km: 1000.4, litres: 60, amd: 12000, category: "LPG",
+                station: "Flash, Yerevan", latitude: 40.1811, longitude: 44.5136, note: ""),
+        ]
+        let text = CarLogCSV.make(rows, timeZone: TimeZone(identifier: "UTC")!)
+        let expected = [
+            "date,type,odometer_km,litres,amd,amd_per_litre,category,station,latitude,longitude,note",
+            "2026-01-01 18:00,fill-up,1000,60.00,12000,200.0,LPG,\"Flash, Yerevan\",40.181100,44.513600,",
+            "2026-01-10 09:00,cost,,,4250,,Parts,,,,\"belt, \"\"OEM\"\"\"",
+            "",
+        ].joined(separator: "\r\n")
+        precondition(text == expected, text)
+        precondition(CarLogCSV.make([]) == CarLogCSV.header.joined(separator: ",") + "\r\n")
+    }
+
+    static func service() {
+        typealias Due = ServiceDue
+        precondition(Due(kmLeft: nil, daysLeft: nil).status == .unknown && Due(kmLeft: nil, daysLeft: nil).text == "")
+        precondition(Due(kmLeft: 501, daysLeft: nil).status == .ok && Due(kmLeft: 500, daysLeft: nil).status == .soon)
+        precondition(Due(kmLeft: 0, daysLeft: nil).status == .overdue && Due(kmLeft: -1, daysLeft: nil).status == .overdue)
+        precondition(Due(kmLeft: nil, daysLeft: 15).status == .ok && Due(kmLeft: nil, daysLeft: 14).status == .soon)
+        precondition(Due(kmLeft: nil, daysLeft: 0).status == .overdue)
+        // whichever comes first decides
+        precondition(Due(kmLeft: 5000, daysLeft: 3).status == .soon && Due(kmLeft: -10, daysLeft: 300).status == .overdue)
+
+        let now = day(2026, 3, 1, hour: 23)
+        let d = Due(dueKm: 10000, dueDate: day(2026, 3, 3, hour: 1), currentKm: 9700, now: now, calendar: utc)
+        precondition(d.kmLeft == 300 && d.daysLeft == 2 && d.status == .soon)   // whole days, whatever the hour
+        precondition(Due(dueKm: 10000, dueDate: nil, currentKm: nil, now: now, calendar: utc).kmLeft == nil)
+        precondition(Due(dueKm: nil, dueDate: day(2026, 2, 27), currentKm: 1, now: now, calendar: utc).daysLeft == -2)
+
+        precondition(Due.days(1) == "1 day" && Due.days(13) == "13 days" && Due.days(14) == "2 weeks")
+        precondition(Due.days(59) == "8 weeks" && Due.days(61) == "2 months" && Due.days(365) == "12 months")
+        precondition(Due(kmLeft: nil, daysLeft: 0).text == "today" && Due(kmLeft: nil, daysLeft: -3).text == "3 days overdue")
+        precondition(Due(kmLeft: nil, daysLeft: 21).text == "in 3 weeks")
+        let both = Due(kmLeft: -300, daysLeft: 5).text
+        precondition(both.hasSuffix("km overdue · in 5 days") && both.hasPrefix("300"), both)
+
+        // the km "now": the device's odometer, or a later one typed in at the last fill-up
+        precondition(CarLog.currentKm(odometer: nil, fills: []) == nil)
+        precondition(CarLog.currentKm(odometer: 1200, fills: []) == 1200)
+        let fills = [FillUp(odometerKm: 1500, litres: 1, totalAMD: 1), FillUp(odometerKm: 900, litres: 1, totalAMD: 1)]
+        precondition(CarLog.currentKm(odometer: 1200, fills: fills) == 1500)
+        precondition(CarLog.currentKm(odometer: 1600, fills: fills) == 1600)
+        precondition(CarLog.currentKm(odometer: nil, fills: fills) == 1500)
+
+        let item = ServiceItem(name: "Oil", intervalKm: 10000, intervalMonths: 12, lastDoneKm: 95000, lastDoneDate: day(2025, 6, 1))
+        precondition(item.dueKm == 105000 && item.dueDate != nil)
+        precondition(item.due(atKm: 104600, now: day(2026, 1, 1)).status == .soon)
+        precondition(ServiceItem(name: "New").dueKm == nil && ServiceItem(name: "New").due(atKm: 1).status == .unknown)
+    }
+
+    static func main() {
+        fuel()
+        numbers()
+        csv()
+        service()
+        print("iOS car log tests passed")
+    }
+}

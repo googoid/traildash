@@ -25,6 +25,14 @@ if command -v swiftc >/dev/null; then
   swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/DeviceConfig.swift \
     ios/TrailDashLink/AirStatus.swift tools/test/level_test.swift -o .pio/test/level_test
   .pio/test/level_test
+  if [ "$(uname)" = Darwin ]; then   # CryptoKit; the car log models need SwiftData
+    swiftc -module-cache-path .pio/test/ModuleCache -target "$(uname -m)-apple-macos14" \
+      ios/TrailDashLink/FuelStats.swift ios/TrailDashLink/CarLog.swift ios/TrailDashLink/CarLogCSV.swift \
+      ios/TrailDashLink/ServiceReminders.swift tools/test/carlog_test.swift -o .pio/test/carlog_test
+    .pio/test/carlog_test
+  else
+    echo "Skipping iOS pairing and car log tests (CryptoKit / SwiftData unavailable)"
+  fi
 else
   echo "Skipping iOS level tests (swiftc unavailable)"
 fi
