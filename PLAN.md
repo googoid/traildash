@@ -127,8 +127,14 @@ its tests and the updated checklist. Explain why the change is needed.
   record a km reminder as sent only after the system took it, never while
   notifications are denied. Host tests cover the plan, what is removed, denied
   permission, and an item done or already notified on another device.
-- [ ] Exercise disabled Bluetooth restoration, failed discovery and missing callbacks.
-  Ensure old connections cannot complete actions on a new device.
+- [x] Exercise disabled Bluetooth restoration, failed discovery and missing callbacks.
+  Ensure old connections cannot complete actions on a new device. A peripheral
+  iOS hands back while the link is switched off is let go; a failed or empty
+  discovery and a set-up that doesn't finish in 10 s connect again after a pause
+  instead of showing a connected device that does nothing. Every connection has
+  a number: writes, reads, pairing and Set Level stop when it changed, and
+  callbacks about a forgotten device are ignored. Host tests cover the rules
+  (`LinkPolicy.swift`); the CoreBluetooth calls themselves need a real phone.
 
 ## 5. Automate checks and improve usability
 

@@ -114,6 +114,8 @@ final class LinkManager: NSObject, ObservableObject {
     private var odoChar: CBCharacteristic?   // the device sends its odometer by itself (newer firmware)
     private var odoTimer: Timer?             // ... else the settings are read again now and then
     private var odoSetByUser = false         // an odometer the user typed is on its way to the device
+    private var generation = LinkGeneration()   // see LinkPolicy: one number per connection
+    private var retryingSetup = false   // the disconnect under way is ours: wait before connecting again
     private var proofSent = false       // one try per connection
     private var provingKey = false      // the proof write is in flight
     private var linkStarted = false     // GPS and settings are running on this connection
@@ -133,6 +135,37 @@ final class LinkManager: NSObject, ObservableObject {
             UserDefaults.standard.set(newValue?.uuidString, forKey: Keys.peripheral)
             hasRememberedDevice = newValue != nil
         }
+    }
+
+    /// The number of the connection now (it changes whenever the link drops or comes up). What
+    /// spans several requests keeps it and stops when it changed.
+    var connectionGeneration: Int { generation.current }
+
+    /// The link is usable, or known not to be: nothing more has to arrive for its set-up.
+    private var setupSettled: Bool {
+        pairingState == .locked || (linkStarted && configState != .loading)
+    }
+
+    /// The set-up of this connection must finish in time. If a callback never comes (discovery,
+    /// the pairing answer, the first settings read), connect again instead of showing a
+    /// connected device that does nothing.
+    private func armSetupDeadline() {
+        let number = generation.current
+        DispatchQueue.main.asyncAfter(deadline: .now() + LinkPolicy.setupDeadline) { [weak self] in
+            guard let self, let p = self.peripheral,
+                  LinkPolicy.setupTimedOut(generation: number, current: self.generation,
+                                           connected: p.state == .connected, settled: self.setupSettled) else { return }
+            self.retrySetup(p, why: "set-up didn't finish")
+        }
+    }
+
+    /// Drop this connection and come back after a moment (didDisconnect reconnects).
+    private func retrySetup(_ p: CBPeripheral, why: String) {
+        print("[link] \(why): connecting again")
+        retryingSetup = true
+        dropCharacteristics()
+        stopLocation()
+        central.cancelPeripheralConnection(p)
     }
 
     /// A TrailDash is remembered, also while it is off or out of range: Forget Device shows.
@@ -257,6 +290,8 @@ final class LinkManager: NSObject, ObservableObject {
         deviceName = p.name ?? deviceName
         bleState = p.state == .connected ? .connected : .connecting
         if p.state == .connected {
+            generation.advance()
+            armSetupDeadline()
             p.discoverServices([NavProtocol.service])
         } else {
             central.connect(p)
@@ -283,7 +318,8 @@ final class LinkManager: NSObject, ObservableObject {
     @discardableResult
     func reloadConfig() async -> DeviceConfig? {
         guard configChar != nil else { return nil }
-        return await withCheckedContinuation { cont in
+        let number = generation.current
+        let result: DeviceConfig? = await withCheckedContinuation { cont in
             let id = UUID()
             readWaiters[id] = cont
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -291,6 +327,7 @@ final class LinkManager: NSObject, ObservableObject {
             }
             readConfig()
         }
+        return generation.isCurrent(number) ? result : nil   // not another connection's answer
     }
 
     private func finishReads(_ result: DeviceConfig?) {
@@ -308,8 +345,11 @@ final class LinkManager: NSObject, ObservableObject {
     /// Calibrate an air bag sensor. Throws unless the device says it was done.
     @MainActor
     func perform(_ command: AirCommand) async throws {
+        let number = generation.current
         try await write(command.data, to: airChar)
-        try command.confirm(await reloadAir())
+        let status = await reloadAir()
+        guard generation.isCurrent(number) else { throw DeviceLinkError.notConnected }
+        try command.confirm(status)
     }
 
     /// Fresh sensor values, nil if the read failed.
@@ -320,7 +360,8 @@ final class LinkManager: NSObject, ObservableObject {
         if demo { return airStatus }
         #endif
         guard let p = peripheral, let c = airChar, p.state == .connected else { return nil }
-        return await withCheckedContinuation { cont in
+        let number = generation.current
+        let result: AirStatus? = await withCheckedContinuation { cont in
             let id = UUID()
             airWaiters[id] = cont
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -328,6 +369,7 @@ final class LinkManager: NSObject, ObservableObject {
             }
             p.readValue(for: c)
         }
+        return generation.isCurrent(number) ? result : nil   // not another connection's answer
     }
 
     private func finishAirReads(_ result: AirStatus?) {
@@ -341,8 +383,12 @@ final class LinkManager: NSObject, ObservableObject {
     @MainActor
     func pair() async throws {
         let key = PairingStatus.newKey()
+        let number = generation.current
         try await write(PairingStatus.enroll(key: key), to: pairChar)
-        guard let status = await reloadPairing(), status.paired, status.authorized else {
+        let answer = await reloadPairing()
+        // the key is only kept for the connection it was given to
+        guard generation.isCurrent(number) else { throw DeviceLinkError.notConnected }
+        guard let status = answer, status.paired, status.authorized else {
             throw PairingError.windowClosed
         }
         guard PairingKeyStore.save(key) else { throw PairingError.keyNotSaved }
@@ -354,7 +400,8 @@ final class LinkManager: NSObject, ObservableObject {
     @discardableResult
     func reloadPairing() async -> PairingStatus? {
         guard let p = peripheral, let c = pairChar, p.state == .connected else { return nil }
-        return await withCheckedContinuation { cont in
+        let number = generation.current
+        let result: PairingStatus? = await withCheckedContinuation { cont in
             let id = UUID()
             pairWaiters[id] = cont
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -362,6 +409,7 @@ final class LinkManager: NSObject, ObservableObject {
             }
             p.readValue(for: c)
         }
+        return generation.isCurrent(number) ? result : nil   // not another connection's answer
     }
 
     private func finishPairReads(_ result: PairingStatus?) {
@@ -437,7 +485,8 @@ final class LinkManager: NSObject, ObservableObject {
         guard let p = peripheral, p.state == .connected else { throw DeviceLinkError.notConnected }
         guard let c = characteristic else { throw DeviceLinkError.unsupported }
         guard commandWaiter == nil else { throw DeviceLinkError.busy }
-        try await withCheckedThrowingContinuation { cont in
+        let number = generation.current
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             let id = UUID()
             commandID = id
             commandWaiter = cont
@@ -454,6 +503,8 @@ final class LinkManager: NSObject, ObservableObject {
             }
             p.writeValue(data, for: c, type: .withResponse)
         }
+        // accepted, but by a connection that is gone: not by the device there is now
+        guard generation.isCurrent(number) else { throw DeviceLinkError.notConnected }
     }
 
     private func readConfig() {
@@ -507,6 +558,7 @@ final class LinkManager: NSObject, ObservableObject {
         #if DEBUG
         if demo { return }
         #endif
+        generation.advance()   // whatever was under way belongs to a connection that is gone
         navChar = nil
         configChar = nil
         controlChar = nil
@@ -596,11 +648,16 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         requestLocationIfNeeded()
         switch central.state {
         case .poweredOn:
-            if let p = peripheral { connect(p) } else { connectOrScan() }
-        case .unauthorized:
-            bleState = .unauthorized
-        default:
-            bleState = .off
+            switch LinkPolicy.poweredOn(enabled: enabled, hasPeripheral: peripheral != nil) {
+            case .connect: connect(peripheral!)
+            case .scan: connectOrScan()
+            case .drop:   // handed back by iOS although the link is switched off in the app
+                central.cancelPeripheralConnection(peripheral!)
+                dropCharacteristics()
+                bleState = .searching
+            }
+        default:   // off, not allowed, resetting: whatever was connected is gone
+            bleState = central.state == .unauthorized ? .unauthorized : .off
             dropCharacteristics()
             stopLocation()
         }
@@ -615,17 +672,34 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
+        guard enabled, LinkPolicy.isCurrent(p.identifier, current: peripheral?.identifier) else {
+            central.cancelPeripheralConnection(p)   // a connect that came through late: not our device (any more)
+            return
+        }
         bleState = .connected
         deviceName = p.name ?? deviceName
+        generation.advance()
+        armSetupDeadline()
         p.discoverServices([NavProtocol.service])
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        // the device forgotten a moment ago going away must not take the new one's link with it
+        guard LinkPolicy.isCurrent(p.identifier, current: peripheral?.identifier) else { return }
         dropCharacteristics()
         stopLocation()
-        guard enabled, p == peripheral else { return }
+        guard enabled else { return }
         bleState = .connecting
-        central.connect(p)   // pending: completes when the device is back
+        if retryingSetup {   // our own retry: not at once, or a device that keeps failing is hammered
+            retryingSetup = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + LinkPolicy.retryDelay) { [weak self] in
+                guard let self, self.enabled, p == self.peripheral, p.state == .disconnected,
+                      self.central.state == .poweredOn else { return }
+                self.central.connect(p)
+            }
+        } else {
+            central.connect(p)   // pending: completes when the device is back
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
@@ -635,14 +709,26 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
-        guard let s = p.services?.first(where: { $0.uuid == NavProtocol.service }) else { return }
+        guard p == peripheral else { return }
+        let found = p.services?.first(where: { $0.uuid == NavProtocol.service })
+        guard let s = found, error == nil else {
+            retrySetup(p, why: "service discovery failed")
+            return
+        }
         p.discoverCharacteristics([NavProtocol.characteristic, NavProtocol.config, NavProtocol.control,
                                    NavProtocol.air, NavProtocol.pairing, NavProtocol.ota, NavProtocol.otaData,
                                    NavProtocol.odometer], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
+        guard p == peripheral else { return }
         let chars = s.characteristics ?? []
+        // a failed discovery is not "old firmware without settings": try again instead
+        guard LinkPolicy.discovery(failed: error != nil, serviceFound: true,
+                                   navFound: chars.contains { $0.uuid == NavProtocol.characteristic }) == .proceed else {
+            retrySetup(p, why: "characteristic discovery failed")
+            return
+        }
         navChar = chars.first { $0.uuid == NavProtocol.characteristic }
         configChar = chars.first { $0.uuid == NavProtocol.config }
         controlChar = chars.first { $0.uuid == NavProtocol.control }

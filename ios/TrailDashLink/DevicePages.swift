@@ -785,11 +785,15 @@ private struct LevelSection: View {
         Task {
             do {
                 withAnimation { phase = .leveling }
+                let connection = link.connectionGeneration
                 try await link.perform(.setLevel)
                 var attempt = LevelAttempt()
                 let deadline = ContinuousClock.now + .seconds(10)
                 while true {
                     try await Task.sleep(for: .milliseconds(300))
+                    // the link dropped and came back (or it's another TrailDash): its status says
+                    // nothing about the request made before
+                    guard link.connectionGeneration == connection else { throw LevelAttempt.Failure.interrupted }
                     let status = await link.reloadConfig()
                     if try attempt.finished(status, expired: ContinuousClock.now >= deadline) { break }
                 }

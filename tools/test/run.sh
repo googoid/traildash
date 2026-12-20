@@ -62,6 +62,9 @@ if command -v swiftc >/dev/null; then
   swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/Odometer.swift tools/test/odometer_test.swift \
     -o .pio/test/odometer_test
   .pio/test/odometer_test
+  swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/LinkPolicy.swift tools/test/link_test.swift \
+    -o .pio/test/link_test
+  .pio/test/link_test
   if [ "$(uname)" = Darwin ]; then   # CryptoKit; the car log models need SwiftData
     swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/Pairing.swift tools/test/pairing_test.swift \
       -o .pio/test/pairing_swift_test
