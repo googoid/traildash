@@ -35,47 +35,28 @@
 #include "settings.h"
 #include "storage.h"
 #include "trip.h"
+#include "vehicle.h"
 #include "version.h"
 
 // ------------------------------------------------------------------ shared state
+// The vehicle state (vehicle.h): `vs` belongs to the sensor task, which publishes a copy after
+// every tick; every other task reads `vehicle`. setup() fills `vs` before the tasks start.
+static Vehicle vs;
+static Published<Vehicle> vehicle;
+
+// Switches and counters that tasks hand each other one at a time.
 struct Shared {
-  volatile float pitch = 0, roll = 0, adapt = 0;
-  volatile float peakRollL = 0, peakRollR = 0, peakPitchUp = 0, peakPitchDn = 0;
-  volatile uint8_t screen = SCREEN_SPEED;
-  volatile float holdProgress = 0;
-  volatile bool menuOpen = false;
-  volatile int8_t menuPressed = -1;
-  volatile bool leveling = false;
-  volatile bool levelSet = false;
-  const char* volatile toast = nullptr;
-  volatile uint32_t toastAt = 0;
-  volatile bool debug = false;
-  volatile float fps = 0;
-  volatile bool testPattern = false;
-  volatile bool fbCheck = false;
-  volatile bool sensorOk = false;    // remote IMU live and the filter seeded
-  // GPS (from the phone)
-  volatile uint8_t nav = NAV_NO_PHONE;
-  const char* volatile obdNote = nullptr;
-  volatile float speedKmh = -1;   // <0 = no fresh data
-  volatile float courseDeg = -1;  // <0 = unknown
-  volatile float maxKmh = 0;   // OBD speed only, like the trips
-  // Trips A and B: distance from the car's (OBD, corrected) speed only. Doubles: added every
-  // 4 ms, a float would stop counting properly past ~1000 km.
-  volatile double tripKm = 0, tripBKm = 0;
-  volatile double odoKm = 0;   // TrailDash's own odometer, never reset; the app can correct it
-  // engine (OBD); < -900 = not available
-  volatile uint8_t obdState = 0;
-  volatile float rpm = -999, coolantC = -999, volts = -999, intakeC = -999, loadPct = -999;
-  volatile uint8_t gear = 0;      // 0 = unknown
-  volatile char selector = 0;     // 'N' (P or N), 'R', 'D', hold '4' '3' '2' 'L'; 0 = unknown
-  volatile float fuelLph = -999, fuelL100 = -999;
-  volatile double fuelL = 0, fuelKm = 0;  // since trip B reset (average consumption)
-  // speed comparison: both sources separately, distances while both were live and moving
-  volatile float obdKmh = -1, gpsKmh = -1;
-  volatile double cmpObdKm = 0, cmpGpsKm = 0;
+  std::atomic<bool> debug{false};
+  std::atomic<float> fps{0};
+  std::atomic<bool> testPattern{false};
+  std::atomic<bool> fbCheck{false};
 };
 static Shared sh;
+
+// The message over the screen, from any task: text and time change together, so a new one is
+// never shown with the age of the one before (and so dropped at once).
+struct Toast { const char* text = nullptr; uint32_t at = 0; };
+static Published<Toast> toast;
 static storage::StateSaver stateSaver;
 static storage::SettingsSaver settingsSaver;
 
@@ -92,17 +73,16 @@ static void printBootMarks() {
 }
 
 static void showToast(const char* msg) {
-  sh.toast = msg;
-  sh.toastAt = millis();
+  toast.publish({msg, (uint32_t)millis()});
 }
 
 static void resetPeaks() {
-  sh.peakRollL = 0; sh.peakRollR = 0; sh.peakPitchUp = 0; sh.peakPitchDn = 0;
+  vs.peakRollL = 0; vs.peakRollR = 0; vs.peakPitchUp = 0; vs.peakPitchDn = 0;
   stateSaver.request();
 }
 
-static void resetTrip() { sh.maxKmh = 0; sh.tripKm = 0; stateSaver.request(); }
-static void resetTripB() { sh.tripBKm = 0; sh.fuelL = 0; sh.fuelKm = 0; stateSaver.request(); }
+static void resetTrip() { vs.maxKmh = 0; vs.tripKm = 0; stateSaver.request(); }
+static void resetTripB() { vs.tripBKm = 0; vs.fuelL = 0; vs.fuelKm = 0; stateSaver.request(); }
 
 // Fault code screen, menu: read the codes again.
 static void refreshCodes() {
@@ -124,22 +104,7 @@ static void clearCodes() {
 
 // dir +1 next, -1 previous
 static void changeScreen(int dir) {
-  sh.screen = (sh.screen + SCREEN_COUNT + dir) % SCREEN_COUNT;
-}
-
-// The trip and fuel sums live in `sh` (the render and SD tasks read them); only the sensor
-// task changes them.
-static trip::Totals totals() {
-  trip::Totals t;
-  t.tripKm = sh.tripKm; t.tripBKm = sh.tripBKm; t.odoKm = sh.odoKm; t.maxKmh = sh.maxKmh;
-  t.fuelL = sh.fuelL; t.fuelKm = sh.fuelKm;
-  t.cmpObdKm = sh.cmpObdKm; t.cmpGpsKm = sh.cmpGpsKm;
-  return t;
-}
-static void setTotals(const trip::Totals& t) {
-  sh.tripKm = t.tripKm; sh.tripBKm = t.tripBKm; sh.odoKm = t.odoKm; sh.maxKmh = t.maxKmh;
-  sh.fuelL = t.fuelL; sh.fuelKm = t.fuelKm;
-  sh.cmpObdKm = t.cmpObdKm; sh.cmpGpsKm = t.cmpGpsKm;
+  vs.screen = (vs.screen + SCREEN_COUNT + dir) % SCREEN_COUNT;
 }
 
 // Serial console (its own task): what changes the sensor task's state is handed over here
@@ -155,10 +120,10 @@ static void openPairing() {
 }
 
 static void startLevel() {
-  if (sh.leveling) return;
-  if (!sh.sensorOk) { showToast("NO SENSOR"); return; }
+  if (vs.leveling) return;
+  if (!vs.sensorOk) { showToast("NO SENSOR"); return; }
   tilt::startLevelCalibration();
-  sh.leveling = true;
+  vs.leveling = true;
 }
 
 // ------------------------------------------------------------------ menu actions
@@ -169,7 +134,7 @@ static void runAction(menu::Action a, uint32_t now) {
   switch (a) {
     case menu::ACT_RESET_TRIP:    resetTrip(); showToast("TRIP RESET"); break;
     case menu::ACT_RESET_TRIP_B:  resetTripB(); showToast("TRIP B RESET"); break;
-    case menu::ACT_RESET_AVERAGE: sh.cmpObdKm = 0; sh.cmpGpsKm = 0; showToast("AVERAGE RESET"); break;
+    case menu::ACT_RESET_AVERAGE: vs.cmpObdKm = 0; vs.cmpGpsKm = 0; showToast("AVERAGE RESET"); break;
     case menu::ACT_SET_LEVEL:     startLevel(); break;
     case menu::ACT_RESET_PEAKS:   resetPeaks(); showToast("PEAKS RESET"); break;
     case menu::ACT_REFRESH_CODES: refreshCodes(); break;
@@ -217,7 +182,7 @@ static void sensorTask(void*) {
     if (samples.live != live || samples.restarted) {
       live = samples.live;
       tilt::reseed();
-      sh.sensorOk = false;
+      vs.sensorOk = false;
       Serial.printf("[imu] remote sensor %s\n", live ? "live" : "LOST");
     }
     for (int i = 0; i < samples.count; i++) {
@@ -229,18 +194,18 @@ static void sensorTask(void*) {
       float k = samples.dt / 0.3f;
       pkPitch += (a.pitch - pkPitch) * k;
       pkRoll += (a.roll - pkRoll) * k;
-      if (millis() - bootMs > 4000 && !sh.leveling) {
-        if (pkRoll < 0 && -pkRoll > sh.peakRollL) sh.peakRollL = -pkRoll;
-        if (pkRoll > 0 && pkRoll > sh.peakRollR) sh.peakRollR = pkRoll;
-        if (pkPitch > 0 && pkPitch > sh.peakPitchUp) sh.peakPitchUp = pkPitch;
-        if (pkPitch < 0 && -pkPitch > sh.peakPitchDn) sh.peakPitchDn = -pkPitch;
+      if (millis() - bootMs > 4000 && !vs.leveling) {
+        if (pkRoll < 0 && -pkRoll > vs.peakRollL) vs.peakRollL = -pkRoll;
+        if (pkRoll > 0 && pkRoll > vs.peakRollR) vs.peakRollR = pkRoll;
+        if (pkPitch > 0 && pkPitch > vs.peakPitchUp) vs.peakPitchUp = pkPitch;
+        if (pkPitch < 0 && -pkPitch > vs.peakPitchDn) vs.peakPitchDn = -pkPitch;
       }
     }
     const auto level = tilt::levelState();
-    if (sh.leveling && level != tilt::LevelState::Running) {
-      sh.leveling = false;
+    if (vs.leveling && level != tilt::LevelState::Running) {
+      vs.leveling = false;
       if (level == tilt::LevelState::Applied) {
-        sh.levelSet = true;
+        vs.levelSet = true;
         pkPitch = a.pitch;
         pkRoll = a.roll;
         resetPeaks();
@@ -252,28 +217,28 @@ static void sensorTask(void*) {
       }
     }
     bool ok = live && !tilt::seeding();
-    if (ok && !sh.sensorOk) { pkPitch = a.pitch; pkRoll = a.roll; }   // no ramp from stale values
-    sh.sensorOk = ok;
-    sh.pitch = a.pitch;
-    sh.roll = a.roll;
-    sh.adapt = a.adapt;
+    if (ok && !vs.sensorOk) { pkPitch = a.pitch; pkRoll = a.roll; }   // no ramp from stale values
+    vs.sensorOk = ok;
+    vs.pitch = a.pitch;
+    vs.roll = a.roll;
+    vs.adapt = a.adapt;
 
     // ~50 Hz: touch, button, buzzer
     if (++n % 5 == 0) {
       uint32_t now = millis();
       TouchPoint tp = touch::read();
       if (tp.canceled) gestures.cancel();
-      const menu::Event ev = gestures.update(tp.down && !tp.canceled, tp.x, tp.y, now, (Screen)sh.screen);
+      const menu::Event ev = gestures.update(tp.down && !tp.canceled, tp.x, tp.y, now, (Screen)vs.screen);
       if (ev.type == menu::Event::PREV) changeScreen(-1);
       else if (ev.type == menu::Event::NEXT) changeScreen(1);
       else if (ev.type == menu::Event::ACTION) {
         Serial.printf("[menu] action %d after %lu ms on the button\n", ev.action, (unsigned long)(now - pressedAt));
         runAction(ev.action, now);
       }
-      if (gestures.pressed() >= 0 && sh.menuPressed < 0) pressedAt = now;
-      sh.menuOpen = gestures.open();
-      sh.menuPressed = gestures.pressed();
-      sh.holdProgress = gestures.progress();
+      if (gestures.pressed() >= 0 && vs.menuPressed < 0) pressedAt = now;
+      vs.menuOpen = gestures.open();
+      vs.menuPressed = gestures.pressed();
+      vs.holdProgress = gestures.progress();
       if (updateStaged.exchange(false)) restartAt = (now + 1500) | 1;   // long enough for the phone to hear of it
       if (restartAt && (int32_t)(now - restartAt) >= 0) esp_restart();
       if (const char* note = air::takeNotice()) showToast(note);   // calibrated in the app
@@ -282,7 +247,7 @@ static void sensorTask(void*) {
       {   // fault codes: read on coming to their screen (and once the car is found there), then only on REFRESH
         static bool onDtc = false;
         const bool was = onDtc;
-        onDtc = sh.screen == SCREEN_DTC;
+        onDtc = vs.screen == SCREEN_DTC;
         if (onDtc && obd::latest().state == obd::OBD_LIVE && (!was || !obd::dtcs().ms)) obd::requestDtcs();
       }
 
@@ -300,11 +265,11 @@ static void sensorTask(void*) {
         if (cc & CON_TRIP) resetTrip();
         if (cc & CON_TRIP_B) resetTripB();
       }
-      if (const int scr = consoleScreen.exchange(-1); scr >= 0 && scr < SCREEN_COUNT) sh.screen = scr;
-      blelink::setStatus(storage::mounted(), sh.sensorOk, sh.levelSet, tilt::levelState());
+      if (const int scr = consoleScreen.exchange(-1); scr >= 0 && scr < SCREEN_COUNT) vs.screen = scr;
+      blelink::setStatus(storage::mounted(), vs.sensorOk, vs.levelSet, tilt::levelState());
       double odo;
-      if (blelink::takeOdo(odo)) { sh.odoKm = odo; stateSaver.request(); showToast("ODOMETER SET"); }
-      blelink::setOdo(sh.odoKm);
+      if (blelink::takeOdo(odo)) { vs.odoKm = odo; stateSaver.request(); showToast("ODOMETER SET"); }
+      blelink::setOdo(vs.odoKm);
 
       // GPS speed / heading / trip
       NavFix f = blelink::latest();
@@ -315,7 +280,7 @@ static void sensorTask(void*) {
       // listen-only: speed and rpm come from the car's own frames, nothing else (the rest stays stale)
       const bool obdLive = od.state == obd::OBD_LIVE || od.state == obd::OBD_LISTEN;
       bool obdSpeed = obdLive && obd::fresh(od.speedMs, NAV_STALE_MS);
-      sh.obdNote = od.state == obd::OBD_CAN_FAILED ? "CAN FAILED"
+      vs.obdNote = od.state == obd::OBD_CAN_FAILED ? "CAN FAILED"
                  : od.state == obd::OBD_BUS_ERROR  ? "CAN BUS ERROR"
                  : od.state == obd::OBD_INIT       ? "OBD STARTING"
                  : od.state == obd::OBD_NO_ECU     ? "OBD NO ANSWER"
@@ -339,15 +304,15 @@ static void sensorTask(void*) {
         in.gpsSpeed = fresh && f.speedValid;
         in.gpsMs = f.speedMs;
         in.gpsAccMs = f.speedAccMs;
-        trip::Totals t = totals();
+        trip::Totals t = vs.totals();
         const trip::Output out = tripComputer.step(in, t);
-        setTotals(t);
-        sh.nav = out.nav;
-        sh.speedKmh = out.speedKmh;
-        sh.obdKmh = out.obdKmh;
-        sh.gpsKmh = out.gpsKmh;
-        sh.fuelLph = out.fuelLph;
-        sh.fuelL100 = out.fuelL100;
+        vs.setTotals(t);
+        vs.nav = out.nav;
+        vs.speedKmh = out.speedKmh;
+        vs.obdKmh = out.obdKmh;
+        vs.gpsKmh = out.gpsKmh;
+        vs.fuelLph = out.fuelLph;
+        vs.fuelL100 = out.fuelL100;
         // the tilt filter takes accelerating / braking out of the pitch (OBD: faster and steadier than GPS)
         if (obdSpeed) tilt::setSpeed(out.carKmh / 3.6f, od.speedMs, 0);
         else if (in.gpsSpeed) tilt::setSpeed(f.speedMs, f.rxMs, 1);
@@ -356,32 +321,34 @@ static void sensorTask(void*) {
       // engine screen: OBD values
       {
         auto val = [&](float v, uint32_t ms, uint32_t maxAge) { return obdLive && obd::fresh(ms, maxAge) ? v : -999.f; };
-        sh.obdState = od.state;
-        sh.rpm = val(od.rpm, od.rpmMs, 3000);
-        sh.gear = obdLive && obd::fresh(od.gearMs, 3000) && od.gear >= 1 && od.gear <= 9 ? od.gear : 0;
-        sh.selector = obdLive && obd::fresh(od.selectorMs, 3000) ? od.selector : 0;
-        sh.coolantC = val(od.coolantC, od.coolantMs, 10000);
-        sh.intakeC = val(od.intakeC, od.intakeMs, 10000);
-        sh.loadPct = val(od.loadPct, od.loadMs, 10000);
-        sh.volts = val(od.volts, od.voltsMs, 20000);
+        vs.obdState = od.state;
+        vs.rpm = val(od.rpm, od.rpmMs, 3000);
+        vs.gear = obdLive && obd::fresh(od.gearMs, 3000) && od.gear >= 1 && od.gear <= 9 ? od.gear : 0;
+        vs.selector = obdLive && obd::fresh(od.selectorMs, 3000) ? od.selector : 0;
+        vs.coolantC = val(od.coolantC, od.coolantMs, 10000);
+        vs.intakeC = val(od.intakeC, od.intakeMs, 10000);
+        vs.loadPct = val(od.loadPct, od.loadMs, 10000);
+        vs.volts = val(od.volts, od.voltsMs, 20000);
       }
 
-      if (fresh && f.courseValid) sh.courseDeg = f.courseDeg;
-      else if (!fresh) sh.courseDeg = -1;   // keep last heading while stopped, drop it when data stops
+      if (fresh && f.courseValid) vs.courseDeg = f.courseDeg;
+      else if (!fresh) vs.courseDeg = -1;   // keep last heading while stopped, drop it when data stops
 
-      updateTiltAlarm(pkRoll, pkPitch, sh.sensorOk, sh.leveling, now);
+      updateTiltAlarm(pkRoll, pkPitch, vs.sensorOk, vs.leveling, now);
     }
+
+    vehicle.publish(vs);   // this tick, whole, for the other tasks
 
     // serial debug: 2 Hz
     if (millis() - lastPrint > 500) {
       lastPrint = millis();
       float gx, gy, gz;
       tilt::rawGravity(gx, gy, gz);
-      if (sh.sensorOk)
+      if (vs.sensorOk)
         Serial.printf("pitch %6.1f  roll %6.1f  adapt %.2f  bump %d  acc[sensor] %+.2f %+.2f %+.2f  fps %.0f\n",
-                      a.pitch, a.roll, a.adapt, a.bump, gx, gy, gz, sh.fps);
+                      a.pitch, a.roll, a.adapt, a.bump, gx, gy, gz, sh.fps.load());
       else
-        Serial.printf("no sensor (remote IMU %s)  fps %.0f\n", remote::connected() ? "connected, no data" : "not connected", sh.fps);
+        Serial.printf("no sensor (remote IMU %s)  fps %.0f\n", remote::connected() ? "connected, no data" : "not connected", sh.fps.load());
     }
   }
 }
@@ -404,17 +371,20 @@ static void consoleTask(void*) {
       else if (c == 'y') printBootMarks();
       else if (c == 'T') consoleCmds.fetch_or(CON_TRIP_B);
       else if (c == 'i') {
+        const Vehicle v = vehicle.read();
         remote::Stats rs = remote::stats();
         Serial.printf("[remote] %s%s, %lu packets, %lu samples, %lu lost, %lu overflow\n",
-                      remote::connected() ? "connected" : "not connected", sh.sensorOk ? " (live)" : "",
+                      remote::connected() ? "connected" : "not connected", v.sensorOk ? " (live)" : "",
                       (unsigned long)rs.packets, (unsigned long)rs.samples, (unsigned long)rs.lost,
                       (unsigned long)rs.overflow);
       }
-      else if (c == 'v')
+      else if (c == 'v') {
+        const Vehicle v = vehicle.read();
         Serial.printf("[state] screen %u, trip A %.2f km, max %.0f km/h, trip B %.2f km, fuel %.2f L over %.2f km, "
-                      "compared %.2f km, odometer %.1f km, SD %s\n", sh.screen, sh.tripKm, sh.maxKmh, sh.tripBKm, sh.fuelL,
-                      sh.fuelKm, sh.cmpGpsKm, (double)sh.odoKm,
+                      "compared %.2f km, odometer %.1f km, SD %s\n", v.screen, v.tripKm, v.maxKmh, v.tripBKm, v.fuelL,
+                      v.fuelKm, v.cmpGpsKm, (double)v.odoKm,
                       !storage::mounted() ? "absent" : storage::hadError() ? "error since boot" : "mounted");
+      }
       else if (c == 'a') {
         const air::Data d = air::latest();
         Serial.printf("[air] %s%s, %lu packets, %lu lost, supply %u mV; left %.1f psi (status %u, %.0f mV), "
@@ -541,47 +511,48 @@ static void renderTask(void*) {
     uint32_t nowUs = micros();
     float dt = (nowUs - last) * 1e-6f;
     last = nowUs;
+    const Vehicle v = vehicle.read();   // one tick's values for the whole frame
     // smoothing is done in the tilt filter; only the readout hysteresis here
-    st.pitch = holdDeg(st.pitch, sh.pitch);
-    st.roll = holdDeg(st.roll, sh.roll);
-    st.peakRollL = sh.peakRollL; st.peakRollR = sh.peakRollR;
-    st.peakPitchUp = sh.peakPitchUp; st.peakPitchDn = sh.peakPitchDn;
-    st.screen = (Screen)sh.screen;
-    st.menuOpen = sh.menuOpen;
-    st.menuPressed = sh.menuPressed;
-    st.holdProgress = sh.holdProgress;
-    st.leveling = sh.leveling;
-    st.levelSet = sh.levelSet;
-    st.sensorOk = sh.sensorOk;
+    st.pitch = holdDeg(st.pitch, v.pitch);
+    st.roll = holdDeg(st.roll, v.roll);
+    st.peakRollL = v.peakRollL; st.peakRollR = v.peakRollR;
+    st.peakPitchUp = v.peakPitchUp; st.peakPitchDn = v.peakPitchDn;
+    st.screen = (Screen)v.screen;
+    st.menuOpen = v.menuOpen;
+    st.menuPressed = v.menuPressed;
+    st.holdProgress = v.holdProgress;
+    st.leveling = v.leveling;
+    st.levelSet = v.levelSet;
+    st.sensorOk = v.sensorOk;
     st.updatePct = (int8_t)ota::percent();
-    st.toast = sh.toast;
-    st.toastAge = (millis() - sh.toastAt) * 1e-3f;
-    if (st.toast && st.toastAge > 3.f) sh.toast = nullptr;
+    const Toast note = toast.read();   // ui.cpp shows it for its first 2.6 s
+    st.toast = note.text;
+    st.toastAge = (millis() - note.at) * 1e-3f;
     st.t = (millis() - bootMs) * 1e-3f;
-    st.adapt = sh.adapt;
+    st.adapt = v.adapt;
     st.fps = sh.fps;
     st.debug = sh.debug;
     st.testPattern = sh.testPattern;
-    st.nav = sh.nav;
-    st.obdNote = sh.obdNote;
-    st.speedKmh = sh.speedKmh;
-    st.maxKmh = sh.maxKmh;
-    st.tripKm = sh.tripKm;
-    st.tripBKm = sh.tripBKm;
-    st.obdState = sh.obdState;
+    st.nav = v.nav;
+    st.obdNote = v.obdNote;
+    st.speedKmh = v.speedKmh;
+    st.maxKmh = v.maxKmh;
+    st.tripKm = v.tripKm;
+    st.tripBKm = v.tripBKm;
+    st.obdState = v.obdState;
     // rpm arrives a few times a second: ease towards it so the rev needle sweeps
-    st.gear = sh.gear;
-    st.selector = sh.selector;
-    if (sh.rpm < -900 || st.rpm < -900) st.rpm = sh.rpm;
-    else st.rpm += (sh.rpm - st.rpm) * fminf(1.f, dt / 0.15f);
-    st.coolantC = sh.coolantC; st.volts = sh.volts;
-    st.intakeC = sh.intakeC; st.loadPct = sh.loadPct;
-    st.fuelLph = sh.fuelLph; st.fuelL100 = sh.fuelL100;
-    st.avgL100 = sh.fuelKm >= 1. ? sh.fuelL / sh.fuelKm * 100. : -999;
-    st.obdKmh = sh.obdKmh; st.gpsKmh = sh.gpsKmh;
-    st.cmpKm = sh.cmpGpsKm;
+    st.gear = v.gear;
+    st.selector = v.selector;
+    if (v.rpm < -900 || st.rpm < -900) st.rpm = v.rpm;
+    else st.rpm += (v.rpm - st.rpm) * fminf(1.f, dt / 0.15f);
+    st.coolantC = v.coolantC; st.volts = v.volts;
+    st.intakeC = v.intakeC; st.loadPct = v.loadPct;
+    st.fuelLph = v.fuelLph; st.fuelL100 = v.fuelL100;
+    st.avgL100 = v.fuelKm >= 1. ? v.fuelL / v.fuelKm * 100. : -999;
+    st.obdKmh = v.obdKmh; st.gpsKmh = v.gpsKmh;
+    st.cmpKm = v.cmpGpsKm;
     st.speedCorrPct = cfg.speedCorrPct;
-    if (!trip::comparison(totals(), st.speedCorrPct, st.cmpPct, st.cmpSuggestPct)) st.cmpPct = st.cmpSuggestPct = -999;
+    if (!trip::comparison(v.totals(), st.speedCorrPct, st.cmpPct, st.cmpSuggestPct)) st.cmpPct = st.cmpSuggestPct = -999;
     if (st.screen == SCREEN_DTC) {   // fault codes
       static_assert(DTC_SHOWN <= obd::DTC_MAX, "the screen lists more codes than obd keeps");
       const obd::Dtcs d = obd::dtcs();
@@ -623,12 +594,12 @@ static void renderTask(void*) {
       }
     }
     // heading: ease along the shortest way round, so the compass ring turns smoothly
-    if (sh.courseDeg < 0) st.courseDeg = -1;
-    else if (st.courseDeg < 0) st.courseDeg = sh.courseDeg;
+    if (v.courseDeg < 0) st.courseDeg = -1;
+    else if (st.courseDeg < 0) st.courseDeg = v.courseDeg;
     else {
-      float d = fmodf(sh.courseDeg - st.courseDeg + 540.f, 360.f) - 180.f;
+      float d = fmodf(v.courseDeg - st.courseDeg + 540.f, 360.f) - 180.f;
       float c = st.courseDeg + d * fminf(1.f, dt / 0.25f);
-      if (fabsf(d) < 0.05f) c = sh.courseDeg;
+      if (fabsf(d) < 0.05f) c = v.courseDeg;
       st.courseDeg = fmodf(c + 360.f, 360.f);
     }
 
@@ -653,8 +624,7 @@ static void renderTask(void*) {
       board::setBacklight(backlight);
     }
 
-    if (sh.fbCheck) {   // frame-buffer readback: is every row really drawn?
-      sh.fbCheck = false;
+    if (sh.fbCheck.exchange(false)) {   // frame-buffer readback: is every row really drawn?
       board::waitFrame();
       float e, o;
       board::rowParityCheck(140, 310, 200, 370, e, o);
@@ -674,13 +644,14 @@ static void renderTask(void*) {
 // ------------------------------------------------------------------ SD card
 
 static PersistState currentState() {
+  const Vehicle v = vehicle.read();
   PersistState p = saved;
-  p.peakRollL = sh.peakRollL; p.peakRollR = sh.peakRollR;
-  p.peakPitchUp = sh.peakPitchUp; p.peakPitchDn = sh.peakPitchDn;
-  p.maxKmh = sh.maxKmh; p.tripKm = sh.tripKm; p.tripBKm = sh.tripBKm;
-  p.fuelL = sh.fuelL; p.fuelKm = sh.fuelKm;
-  p.odoKm = sh.odoKm;
-  p.screen = sh.screen;
+  p.peakRollL = v.peakRollL; p.peakRollR = v.peakRollR;
+  p.peakPitchUp = v.peakPitchUp; p.peakPitchDn = v.peakPitchDn;
+  p.maxKmh = v.maxKmh; p.tripKm = v.tripKm; p.tripBKm = v.tripBKm;
+  p.fuelL = v.fuelL; p.fuelKm = v.fuelKm;
+  p.odoKm = v.odoKm;
+  p.screen = v.screen;
   return p;
 }
 
@@ -699,18 +670,18 @@ static void loadFromSd() {
   float m[9];
   if (storage::loadLevel(m)) {
     tilt::setMount(m);
-    sh.levelSet = true;
+    vs.levelSet = true;
     Serial.println("[sd] level reference loaded");
   } else if (tilt::getMount(m)) {   // first run with a card: copy the one from flash
     settingsSaver.queueLevel(m);
   }
   if (storage::loadState(saved)) {
-    sh.peakRollL = saved.peakRollL; sh.peakRollR = saved.peakRollR;
-    sh.peakPitchUp = saved.peakPitchUp; sh.peakPitchDn = saved.peakPitchDn;
-    sh.maxKmh = saved.maxKmh; sh.tripKm = saved.tripKm; sh.tripBKm = saved.tripBKm;
-    if (saved.screen < SCREEN_COUNT) sh.screen = saved.screen;
-    sh.fuelL = saved.fuelL; sh.fuelKm = saved.fuelKm;
-    sh.odoKm = saved.odoKm;
+    vs.peakRollL = saved.peakRollL; vs.peakRollR = saved.peakRollR;
+    vs.peakPitchUp = saved.peakPitchUp; vs.peakPitchDn = saved.peakPitchDn;
+    vs.maxKmh = saved.maxKmh; vs.tripKm = saved.tripKm; vs.tripBKm = saved.tripBKm;
+    if (saved.screen < SCREEN_COUNT) vs.screen = saved.screen;
+    vs.fuelL = saved.fuelL; vs.fuelKm = saved.fuelKm;
+    vs.odoKm = saved.odoKm;
     Serial.printf("[sd] state loaded: trip A %.1f km, trip B %.1f km, max %.0f km/h, screen %u\n", saved.tripKm,
                   saved.tripBKm, saved.maxKmh, saved.screen);
   }
@@ -774,7 +745,8 @@ static void storageTask(void*) {
     }
 
     // firmware update from the phone (ota.h): once complete, onto the card and restart
-    switch (ota::poll(now, sh.speedKmh > ota::MOVING_KMH)) {
+    const Vehicle v = vehicle.read();   // one tick's values for everything below, the log row too
+    switch (ota::poll(now, v.speedKmh > ota::MOVING_KMH)) {
       case ota::STEP_SAVE: {
         blelink::otaNotify();
         size_t n;
@@ -815,8 +787,8 @@ static void storageTask(void*) {
       obd::Data o = obd::latest();
       bool live = o.state == obd::OBD_LIVE || o.state == obd::OBD_LISTEN;
       char spd[8], crs[8], rpm[8], cool[8], intk[8], load[8], thr[8], volt[8], maf[8], fuel[8], gear[4], airL[8], airR[8], line[256];
-      fmtOpt(spd, sizeof spd, sh.speedKmh >= 0, "%.0f", sh.speedKmh);
-      fmtOpt(crs, sizeof crs, sh.courseDeg >= 0, "%.0f", sh.courseDeg);
+      fmtOpt(spd, sizeof spd, v.speedKmh >= 0, "%.0f", v.speedKmh);
+      fmtOpt(crs, sizeof crs, v.courseDeg >= 0, "%.0f", v.courseDeg);
       fmtOpt(rpm, sizeof rpm, live && obd::fresh(o.rpmMs), "%.0f", o.rpm);
       fmtOpt(cool, sizeof cool, live && obd::fresh(o.coolantMs, 10000), "%.0f", o.coolantC);
       fmtOpt(intk, sizeof intk, live && obd::fresh(o.intakeMs, 10000), "%.0f", o.intakeC);
@@ -824,19 +796,19 @@ static void storageTask(void*) {
       fmtOpt(thr, sizeof thr, live && obd::fresh(o.throttleMs, 10000), "%.0f", o.throttlePct);
       fmtOpt(volt, sizeof volt, live && obd::fresh(o.voltsMs, 20000), "%.1f", o.volts);
       fmtOpt(maf, sizeof maf, live && obd::fresh(o.mafMs), "%.2f", o.mafGs);
-      fmtOpt(fuel, sizeof fuel, sh.fuelLph > -900, "%.2f", sh.fuelLph);
-      fmtOpt(gear, sizeof gear, sh.gear > 0, "%.0f", sh.gear);
+      fmtOpt(fuel, sizeof fuel, v.fuelLph > -900, "%.2f", v.fuelLph);
+      fmtOpt(gear, sizeof gear, v.gear > 0, "%.0f", v.gear);
       const air::Data ad = air::latest();   // empty without a valid reading
       fmtOpt(airL, sizeof airL, ad.ok(0), "%.1f", ad.psi[0]);
       fmtOpt(airR, sizeof airR, ad.ok(1), "%.1f", ad.psi[1]);
-      const char sel[2] = {sh.selector, 0};
-      const char* src = sh.nav == NAV_OBD ? "obd" : sh.nav == NAV_LIVE ? "gps" : "";
+      const char sel[2] = {v.selector, 0};
+      const char* src = v.nav == NAV_OBD ? "obd" : v.nav == NAV_LIVE ? "gps" : "";
       char pit[8], rol[8];   // empty while there is no sensor
-      fmtOpt(pit, sizeof pit, sh.sensorOk, "%.1f", sh.pitch);
-      fmtOpt(rol, sizeof rol, sh.sensorOk, "%.1f", sh.roll);
+      fmtOpt(pit, sizeof pit, v.sensorOk, "%.1f", v.pitch);
+      fmtOpt(rol, sizeof rol, v.sensorOk, "%.1f", v.roll);
       snprintf(line, sizeof line, "%.1f,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%.3f,%.3f,%s,%s\n", now * 1e-3f, pit,
-               rol, spd, src, crs, rpm, cool, intk, load, thr, volt, maf, fuel, gear, sel, (double)sh.tripKm,
-               (double)sh.tripBKm, airL, airR);
+               rol, spd, src, crs, rpm, cool, intk, load, thr, volt, maf, fuel, gear, sel, (double)v.tripKm,
+               (double)v.tripBKm, airL, airR);
       if (!storage::logWrite(line)) stopLog(true);
     }
     if (logOn && now - lastSync >= LOG_SYNC_S * 1000) {
@@ -877,7 +849,7 @@ void setup() {
   // The panel's reset and wake-up waits are filled with the other start-up work.
   board::begin();
   tilt::begin();
-  sh.levelSet = tilt::isLevelCalibrated();
+  vs.levelSet = tilt::isLevelCalibrated();
   ota::onTrial();   // reads flash: looked up here, asked later
   board::setBacklight(0);
   bootMark("board");
@@ -909,6 +881,7 @@ void setup() {
   if (!storage::mounted()) showToast("NO SD CARD");
   else if (storage::hadError()) showToast("SD CONFIG FAILED");
 
+  vehicle.publish(vs);   // what the card had: the first frame shows it
   xTaskCreatePinnedToCore(renderTask, "render", 8192, nullptr, 3, nullptr, 0);
   xTaskCreatePinnedToCore(sensorTask, "sensors", 6144, nullptr, 5, nullptr, 1);
   // Internal RAM is nearly all taken by the display (strips, bounce buffers, display list)

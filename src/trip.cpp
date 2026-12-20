@@ -7,7 +7,7 @@ namespace trip {
 
 Output Computer::step(const Input& in, Totals& t) {
   Output o;
-  const float dt = in.dt > 0 ? in.dt : 0;
+  const float dt = in.dt > 0 ? fminf(in.dt, MAX_STEP_S) : 0;   // (a NaN counts as 0 too)
   const bool gps = in.phone && in.gpsSpeed;
   // the car's speed, corrected (speedometer / tyre size error, measured on the speed check screen)
   o.carKmh = in.obdKmh * (1.f + in.speedCorrPct * 0.01f);

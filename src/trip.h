@@ -3,13 +3,19 @@
 // replays drives through it on the PC.
 #pragma once
 #include <stdint.h>
+#include "config.h"
 #include "ui.h"   // NavState
 
 namespace trip {
 
+// A tick never counts for more than this. A short stall (the display paused for a flash write)
+// still counts in full at the speed held; but a speed reading is trusted for NAV_STALE_MS only,
+// so a longer gap between ticks says nothing about how far the car went, and the rest is dropped.
+constexpr float MAX_STEP_S = NAV_STALE_MS * 1e-3f;
+
 // One control tick (~50 Hz). "Live" means a fresh value, not just a connection.
 struct Input {
-  float dt = 0;            // seconds since the previous tick
+  float dt = 0;            // seconds since the previous tick (counted up to MAX_STEP_S)
   // car (OBD)
   bool obdSpeed = false;   // the car's speed is live
   float obdKmh = 0;        // as the car reports it (uncorrected)

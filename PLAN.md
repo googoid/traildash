@@ -60,8 +60,11 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Move the serial console out of the 250 Hz loop into its own low-priority
   task. Its resets, Set Level and screen changes are queued for the sensor task.
   Watch the sensor and render tasks with the task watchdog.
-- [ ] Give the sensor task ownership of vehicle state. Publish coherent snapshots
-  to rendering, BLE and storage. Bound integration after stalls.
+- [x] Give the sensor task ownership of vehicle state (`vehicle.h`). It publishes a
+  whole copy after every tick; rendering, storage and the console read copies, the
+  phone gets its status from the sensor task as before. A toast's text and time
+  change together. One tick counts for at most `NAV_STALE_MS` of distance and fuel.
+  Host tests read from three threads while one publishes, and replay a stalled tick.
 - [x] Rebuild affected normal and danger backgrounds after live threshold changes.
   Flush the new pixels and invalidate both frame buffers' strip hashes. Host tests
   compare live roll, pitch and redline changes against a fresh boot.

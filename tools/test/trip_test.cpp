@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include "config.h"
 #include "settings.h"
 #include "trip.h"
@@ -179,7 +180,36 @@ static void fuel() {
   assert(near(g.fuelL, 1, 0.001) && g.fuelKm == 0 && g.tripKm == 0);
 }
 
+// After a stall one tick reports a long time: it counts for MAX_STEP_S at most, everywhere.
+static void stalls() {
+  trip::Computer c;
+  trip::Totals t;
+  trip::Input in = withGps(car(90), 90);
+  in.maf = true;
+  in.mafGs = 20;
+  in.rpm = 2000;
+  run(c, t, in, 10);
+  const trip::Totals before = t;
+  trip::Input late = in;
+  late.dt = 60;   // a minute without a tick
+  c.step(late, t);
+  const double km = 90. * trip::MAX_STEP_S / 3600.;
+  assert(near(t.tripKm - before.tripKm, km, 1e-6) && near(t.tripBKm - before.tripBKm, km, 1e-6));
+  assert(near(t.odoKm - before.odoKm, km, 1e-6) && near(t.fuelKm - before.fuelKm, km, 1e-6));
+  assert(near(t.cmpObdKm - before.cmpObdKm, km, 1e-6) && near(t.cmpGpsKm - before.cmpGpsKm, km, 1e-6));
+  const double litresPerS = (before.fuelL) / 10.;
+  assert(near(t.fuelL - before.fuelL, litresPerS * trip::MAX_STEP_S, 1e-6));
+  // time running backwards or missing counts as nothing
+  const trip::Totals held = t;
+  for (float bad : {-5.f, 0.f, NAN}) {
+    late.dt = bad;
+    c.step(late, t);
+    assert(t.tripKm == held.tripKm && t.odoKm == held.odoKm && t.fuelL == held.fuelL && t.cmpGpsKm == held.cmpGpsKm);
+  }
+}
+
 int main() {
+  stalls();
   distances();
   correction();
   sources();

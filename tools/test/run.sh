@@ -23,6 +23,8 @@ c++ -std=c++17 -O2 -Wall -Isrc src/menu.cpp tools/test/menu_test.cpp -o .pio/tes
 .pio/test/menu_test
 c++ -std=c++17 -O2 -Wall -Isrc src/trip.cpp tools/test/trip_test.cpp -o .pio/test/trip_test
 .pio/test/trip_test
+c++ -std=c++17 -O2 -Wall -Isrc tools/test/vehicle_test.cpp -o .pio/test/vehicle_test
+.pio/test/vehicle_test
 c++ -std=c++17 -O2 -Wall -Isrc src/obd_proto.cpp tools/test/obd_test.cpp -o .pio/test/obd_test
 .pio/test/obd_test
 c++ -std=c++17 -O2 -Wall -Isrc src/pairing.cpp tools/test/pairing_test.cpp -o .pio/test/pairing_test

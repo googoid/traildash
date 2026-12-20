@@ -392,6 +392,8 @@ bottom of the app's *TrailDash → Advanced* page.
   single and multi-frame answers together with their deadlines, the ELM327's text answers, the
   mode-01 values, the Toyota gear and selector blocks; `obd_elm.cpp` — the Bluetooth ELM327 adapter
   (fallback, `obd_elm = 1`).
+- `vehicle.h` — the vehicle state the sensor task owns, and the whole copies of it that the render,
+  SD and console tasks read.
 - `trip.cpp` — trips, odometer, fuel use and the car-vs-GPS comparison, from the OBD speed, the GPS
   speed and the mass airflow.
 - `main.cpp` — the tasks: sensors (250 Hz tilt filter, touch, alarm) and rendering, both watched by
