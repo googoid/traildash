@@ -691,7 +691,7 @@ private struct PairingSection: View {
         } header: {
             Text("Pairing")
         } footer: {
-            Text("Hold TrailDash's AIR screen for 2 seconds until it shows PAIRING OPEN, then tap Pair within a minute. The sensors that are sending at that moment are paired too. Afterwards TrailDash ignores other phones and sensors. To start over, delete link_a.txt and link_b.txt from its SD card.")
+            Text("Hold TrailDash's screen until the menu opens, then hold PAIRING until it shows PAIRING OPEN, then tap Pair within a minute. The sensors that are sending at that moment are paired too. Afterwards TrailDash ignores other phones and sensors. To start over, delete link_a.txt and link_b.txt from its SD card.")
         }
         .sensoryFeedback(.success, trigger: successes)
     }

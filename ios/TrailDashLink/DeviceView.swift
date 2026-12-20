@@ -180,7 +180,7 @@ struct DeviceView: View {
         case .bluetoothDenied:
             ("Bluetooth isn't allowed", "Allow Bluetooth for TrailDash Link in Settings.")
         case .locked:
-            ("TrailDash ignores this phone", "It is paired with another phone. Hold its AIR screen for 2 seconds until it shows PAIRING OPEN, then pair within a minute.")
+            ("TrailDash ignores this phone", "It is paired with another phone. Hold its screen until the menu opens, then hold PAIRING until it shows PAIRING OPEN, then pair within a minute.")
         case .locationNotAsked:
             ("Location is needed", "The speed and heading TrailDash shows come from this phone's GPS.")
         case .locationDenied:

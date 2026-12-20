@@ -35,8 +35,8 @@ struct Data {
 };
 
 // Fault codes of the engine ECU: stored (mode 03, what lights the warning lamp) and pending
-// (mode 07, seen once, not confirmed yet). Read when the car is found, then every
-// OBD_DTC_IDLE_MS - every OBD_DTC_WATCH_MS while watchDtcs(true).
+// (mode 07, seen once, not confirmed yet). Read only when asked (requestDtcs) and after a clear:
+// the fault code screen asks when it comes up, and for its REFRESH button.
 constexpr int DTC_MAX = 6;   // codes kept of each kind
 struct Dtcs {
   uint32_t ms = 0;            // millis() when last asked, 0 = not yet (for this car)
@@ -51,7 +51,7 @@ struct Dtcs {
 void begin();
 Data latest();
 Dtcs dtcs();
-void watchDtcs(bool on);   // the fault code screen is showing
+void requestDtcs();   // read them on the next round (while OBD_LIVE)
 // Clear the codes (mode 04) - this also erases the freeze frame and resets the readiness
 // monitors. Only while OBD_LIVE; the outcome comes through takeClearResult().
 void requestClearDtcs();

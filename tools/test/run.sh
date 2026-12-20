@@ -8,7 +8,7 @@ c++ -std=c++17 -O2 -Wall -Isrc tools/test/ecoflow_test.cpp -o .pio/test/ecoflow_
 c++ -std=c++17 -O2 -Wall -Isrc src/settings.cpp tools/test/settings_test.cpp -o .pio/test/settings_test
 .pio/test/settings_test
 c++ -std=c++17 -O2 -Wall -Wno-unused-function -Isrc \
-  src/gfx.cpp src/ui.cpp src/settings.cpp src/fonts.cpp tools/test/ui_test.cpp -o .pio/test/ui_test
+  src/gfx.cpp src/ui.cpp src/menu.cpp src/settings.cpp src/fonts.cpp tools/test/ui_test.cpp -o .pio/test/ui_test
 .pio/test/ui_test
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -DTRAILDASH_SD_MOUNT='"."' \
   src/settings.cpp src/storage.cpp tools/test/storage_test.cpp -o .pio/test/storage_test
@@ -19,6 +19,8 @@ c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
   src/settings.cpp src/air.cpp tools/test/air_test.cpp -o .pio/test/air_test
 .pio/test/air_test
+c++ -std=c++17 -O2 -Wall -Isrc src/menu.cpp tools/test/menu_test.cpp -o .pio/test/menu_test
+.pio/test/menu_test
 c++ -std=c++17 -O2 -Wall -Isrc src/trip.cpp tools/test/trip_test.cpp -o .pio/test/trip_test
 .pio/test/trip_test
 c++ -std=c++17 -O2 -Wall -Isrc src/obd_proto.cpp tools/test/obd_test.cpp -o .pio/test/obd_test

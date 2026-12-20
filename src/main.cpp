@@ -1,13 +1,10 @@
 // TrailDash car dash display for the Waveshare ESP32-S3-Touch-LCD-2.8C
 //
-//  Tap            next screen   (speed -> engine -> inclinometer -> peaks -> speed check -> power -> air -> fault codes)
-//  Hold 2 s       set level (park on flat ground first; stored in flash, screen blinks)
-//                 on the speed screen: reset max speed + trip A instead,
-//                 on the engine screen: reset trip B + its average fuel use,
-//                 on the air screen: open BLE pairing for a minute (phone app, sensors; pairing.h)
-//                 on the fault code screen: clear the car's fault codes (standing only)
-//  Double-tap     reset peak values
-//  BOOT button    short = next screen, long = same as hold
+//  Tap            right half = next screen, left half = previous
+//                 (speed -> engine -> inclinometer -> peaks -> speed check -> power -> air -> fault codes)
+//  Hold           opens the action menu (menu.h): the screen's own actions (reset trip A / trip B /
+//                 the speed-check average, set level, reset peaks, refresh / clear fault codes), then pairing and
+//                 restart on every screen. Hold a button until it has filled to do it; tap beside the buttons to close.
 //
 // Core 1: sensor task (remote IMU samples, tilt filter, touch, gestures, buzzer), and at low
 //         priority the SD card and the serial console
@@ -32,6 +29,7 @@
 #include "pairing.h"
 #include "ecoflow.h"
 #include "air.h"
+#include "menu.h"
 #include "remote.h"
 #include "settings.h"
 #include "storage.h"
@@ -44,6 +42,8 @@ struct Shared {
   volatile float peakRollL = 0, peakRollR = 0, peakPitchUp = 0, peakPitchDn = 0;
   volatile uint8_t screen = SCREEN_SPEED;
   volatile float holdProgress = 0;
+  volatile bool menuOpen = false;
+  volatile int8_t menuPressed = -1;
   volatile bool leveling = false;
   volatile bool levelSet = false;
   const char* volatile toast = nullptr;
@@ -103,7 +103,14 @@ static void resetPeaks() {
 static void resetTrip() { sh.maxKmh = 0; sh.tripKm = 0; stateSaver.request(); }
 static void resetTripB() { sh.tripBKm = 0; sh.fuelL = 0; sh.fuelKm = 0; stateSaver.request(); }
 
-// Fault code screen, hold: clear the codes. Not while driving, and not when there is nothing to
+// Fault code screen, menu: read the codes again.
+static void refreshCodes() {
+  if (obd::latest().state != obd::OBD_LIVE) { showToast("NO OBD CONNECTION"); return; }
+  obd::requestDtcs();
+  showToast("READING CODES");
+}
+
+// Fault code screen, menu: clear the codes. Not while driving, and not when there is nothing to
 // clear - it would still reset the car's readiness monitors and what the engine has learned.
 static void clearCodes() {
   const obd::Data od = obd::latest();
@@ -118,7 +125,6 @@ static void clearCodes() {
 static void changeScreen(int dir) {
   sh.screen = (sh.screen + SCREEN_COUNT + dir) % SCREEN_COUNT;
 }
-static void nextScreen() { changeScreen(1); }
 
 // The trip and fuel sums live in `sh` (the render and SD tasks read them); only the sensor
 // task changes them.
@@ -154,64 +160,24 @@ static void startLevel() {
   sh.leveling = true;
 }
 
-// ------------------------------------------------------------------ gestures
-struct PressTracker {
-  bool down = false, longFired = false, swiping = false;
-  uint32_t t0 = 0;
-  int x0 = 0, y0 = 0, lastX = 0;
-  uint32_t pendingTapAt = 0;   // single tap waiting for a possible second tap
+// ------------------------------------------------------------------ menu actions
+static uint32_t restartAt = 0;   // sensor task: restart then (0 = not asked for)
 
-  // returns hold progress 0..1. canSwipe: x/y are real touch coordinates
-  float update(bool isDown, int x, int y, uint32_t now, bool allowDoubleTap, bool canSwipe) {
-    float progress = 0;
-    if (isDown && !down) { down = true; longFired = false; swiping = false; t0 = now; x0 = x; y0 = y; }
-    if (isDown && down && canSwipe) {
-      lastX = x;
-      const int dx = x - x0, dy = y - y0;
-      if (!swiping && !longFired && abs(dx) >= SWIPE_START_PX && abs(dx) > abs(dy)) {
-        swiping = true;   // no tap, double-tap or hold from this touch
-        if (pendingTapAt) { pendingTapAt = 0; nextScreen(); }   // the tap before it still counts
-      }
-    }
-    if (isDown && down && !swiping) {
-      uint32_t held = now - t0;
-      if (held > 350 && !longFired) {
-        progress = (float)(held - 350) / (LONG_PRESS_MS - 350);
-        if (progress >= 1.f) {
-          longFired = true; pendingTapAt = 0; progress = 0;
-          if (sh.screen == SCREEN_SPEED) { resetTrip(); showToast("TRIP RESET"); }
-          else if (sh.screen == SCREEN_ENGINE) { resetTripB(); showToast("TRIP B RESET"); }
-          else if (sh.screen == SCREEN_COMPARE) { sh.cmpObdKm = 0; sh.cmpGpsKm = 0; showToast("AVERAGE RESET"); }
-          else if (sh.screen == SCREEN_AIR) openPairing();
-          else if (sh.screen == SCREEN_DTC) clearCodes();
-          else startLevel();
-        }
-      }
-    }
-    if (!isDown && down) {
-      down = false;
-      if (swiping) {   // finger left = next screen (it comes in from the right)
-        const int dx = lastX - x0;   // the release report has no position
-        if (abs(dx) >= SWIPE_MIN_PX) changeScreen(dx < 0 ? 1 : -1);
-      } else if (!longFired && now - t0 < 350) {
-        if (!allowDoubleTap) {
-          nextScreen();
-        } else if (pendingTapAt && now - pendingTapAt < DOUBLE_TAP_MS) {
-          pendingTapAt = 0;
-          resetPeaks();
-          showToast("PEAKS RESET");
-        } else {
-          pendingTapAt = now;
-        }
-      }
-    }
-    if (pendingTapAt && !down && now - pendingTapAt >= DOUBLE_TAP_MS) {
-      pendingTapAt = 0;
-      nextScreen();
-    }
-    return progress;
+static void runAction(menu::Action a, uint32_t now) {
+  switch (a) {
+    case menu::ACT_RESET_TRIP:    resetTrip(); showToast("TRIP RESET"); break;
+    case menu::ACT_RESET_TRIP_B:  resetTripB(); showToast("TRIP B RESET"); break;
+    case menu::ACT_RESET_AVERAGE: sh.cmpObdKm = 0; sh.cmpGpsKm = 0; showToast("AVERAGE RESET"); break;
+    case menu::ACT_SET_LEVEL:     startLevel(); break;
+    case menu::ACT_RESET_PEAKS:   resetPeaks(); showToast("PEAKS RESET"); break;
+    case menu::ACT_REFRESH_CODES: refreshCodes(); break;
+    case menu::ACT_CLEAR_CODES:   clearCodes(); break;
+    case menu::ACT_PAIRING:       openPairing(); break;
+    case menu::ACT_RESTART:       // the SD task gets a moment to write the trips first
+      stateSaver.request(); showToast("RESTARTING"); restartAt = (now + 1500) | 1; break;
+    default: break;
   }
-};
+}
 
 // ------------------------------------------------------------------ sensor task
 // Each tick takes whatever the remote IMU sent since the last one (batches of ~10
@@ -221,7 +187,8 @@ static constexpr int MAX_BATCH = 16;
 static PersistState saved;   // what is on the card now
 static void sensorTask(void*) {
   touch::begin();   // ~170 ms of waits: here it doesn't hold up the first frame
-  PressTracker touchPress, btnPress;
+  menu::Gestures gestures;
+  uint32_t pressedAt = 0;   // when the menu button now held was first seen held
   uint32_t lastUs = micros();
   uint32_t n = 0;
   float pkPitch = 0, pkRoll = 0;           // low-passed for peak capture
@@ -291,14 +258,28 @@ static void sensorTask(void*) {
     if (++n % 5 == 0) {
       uint32_t now = millis();
       TouchPoint tp = touch::read();
-      if (tp.canceled) touchPress = {};
-      float hp = tp.canceled ? 0 : touchPress.update(tp.down, tp.x, tp.y, now, true, true);
-      float hb = btnPress.update(digitalRead(PIN_BOOT_BTN) == LOW, 0, 0, now, false, false);
-      sh.holdProgress = fmaxf(hp, hb);
+      if (tp.canceled) gestures.cancel();
+      const menu::Event ev = gestures.update(tp.down && !tp.canceled, tp.x, tp.y, now, (Screen)sh.screen);
+      if (ev.type == menu::Event::PREV) changeScreen(-1);
+      else if (ev.type == menu::Event::NEXT) changeScreen(1);
+      else if (ev.type == menu::Event::ACTION) {
+        Serial.printf("[menu] action %d after %lu ms on the button\n", ev.action, (unsigned long)(now - pressedAt));
+        runAction(ev.action, now);
+      }
+      if (gestures.pressed() >= 0 && sh.menuPressed < 0) pressedAt = now;
+      sh.menuOpen = gestures.open();
+      sh.menuPressed = gestures.pressed();
+      sh.holdProgress = gestures.progress();
+      if (restartAt && (int32_t)(now - restartAt) >= 0) esp_restart();
       if (const char* note = air::takeNotice()) showToast(note);   // calibrated in the app
       if (const char* note = pairing::takeNotice()) showToast(note);
       if (const obd::ClearResult cr = obd::takeClearResult()) showToast(cr == obd::CLEAR_DONE ? "CODES CLEARED" : "CODES NOT CLEARED");
-      obd::watchDtcs(sh.screen == SCREEN_DTC);
+      {   // fault codes: read on coming to their screen (and once the car is found there), then only on REFRESH
+        static bool onDtc = false;
+        const bool was = onDtc;
+        onDtc = sh.screen == SCREEN_DTC;
+        if (onDtc && obd::latest().state == obd::OBD_LIVE && (!was || !obd::dtcs().ms)) obd::requestDtcs();
+      }
 
       // phone app (settings screen): actions, and the status it shows
       switch (blelink::takeCommand()) {
@@ -550,6 +531,8 @@ static void renderTask(void*) {
     st.peakRollL = sh.peakRollL; st.peakRollR = sh.peakRollR;
     st.peakPitchUp = sh.peakPitchUp; st.peakPitchDn = sh.peakPitchDn;
     st.screen = (Screen)sh.screen;
+    st.menuOpen = sh.menuOpen;
+    st.menuPressed = sh.menuPressed;
     st.holdProgress = sh.holdProgress;
     st.leveling = sh.leveling;
     st.levelSet = sh.levelSet;
@@ -842,7 +825,6 @@ void setup() {
   bootMark("setup");
   Serial.begin(115200);
   Serial.printf("\n[boot] TrailDash %s  PSRAM %u KB free\n", FW_VERSION_STR, (unsigned)(ESP.getFreePsram() / 1024));
-  pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
 
   gfx.beginRecord();   // allocate the display list early so it lands in internal RAM
   gfx.endRecord();

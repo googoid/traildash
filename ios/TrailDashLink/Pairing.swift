@@ -5,7 +5,7 @@ import Security
 /// Who may use TrailDash's Bluetooth link — keep in sync with src/pairing.h.
 ///
 /// The link is unencrypted, so the device only accepts a phone that holds its pairing key.
-/// Pairing needs a physical action on the device (hold its AIR screen for 2 s): for a minute
+/// Pairing needs a physical action on the device (PAIRING in its menu): for a minute
 /// it then takes a new key from the app. On every later connection the app proves it holds
 /// the key (HMAC-SHA256 of a nonce the device made up for that connection); the key itself is
 /// never sent again. A device nobody paired with yet is open to everyone.
@@ -60,7 +60,7 @@ enum PairingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .windowClosed:
-            "TrailDash isn't in pairing mode. Hold its AIR screen for 2 seconds until it shows PAIRING OPEN, then tap Pair within a minute."
+            "TrailDash isn't in pairing mode. Hold its screen until the menu opens, then hold PAIRING until it shows PAIRING OPEN, then tap Pair within a minute."
         case .keyNotSaved:
             "The pairing key couldn't be stored on this phone. Put TrailDash in pairing mode and pair again."
         }

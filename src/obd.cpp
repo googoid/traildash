@@ -535,7 +535,7 @@ static void toyotaStep() {
 
 // ------------------------------------------------------------------ fault codes
 static Dtcs dtcData;                        // guarded by mux
-static volatile bool dtcWatch = false;
+static volatile bool dtcWanted = false;
 static volatile bool clearWanted = false;
 static volatile uint32_t clearAskedMs = 0;
 static volatile ClearResult clearResult = CLEAR_NONE;
@@ -548,7 +548,7 @@ Dtcs dtcs() {
   return d;
 }
 
-void watchDtcs(bool on) { dtcWatch = on; }
+void requestDtcs() { dtcWanted = true; }
 
 void requestClearDtcs() {
   clearAskedMs = millis();
@@ -966,8 +966,8 @@ static void session() {
       setDtcs(Dtcs());
       dtcHash = 0;
       setState(OBD_LIVE);
+      dtcWanted = false;   // asked of the car before this one
       detectToyota();
-      readDtcs();
       if (cfg.obdProbe) plog("[probe] car answering on %03lX%s\n", (unsigned long)ecuRx, toyota ? ", gear from 21DA" : "");
     }
 
@@ -985,13 +985,14 @@ static void session() {
     slow++;
     if (toyota && ok && (cfg.obdProbe || !fresh(bcShiftMs, BC_FRESH_MS))) toyotaStep();   // 2D0 brings both
 
-    // fault codes: on request, and now and then
+    // fault codes: on request only
     if (clearWanted) {
       clearWanted = false;
       if (millis() - clearAskedMs < 3000) clearDtcs();   // asked a moment ago, not before a long wait
       else clearResult = CLEAR_FAILED;
-    } else if (ok && millis() - dtcs().ms >= (dtcWatch ? OBD_DTC_WATCH_MS : OBD_DTC_IDLE_MS)) {
+    } else if (dtcWanted && ok) {
       readDtcs();
+      dtcWanted = false;   // after it: what was asked meanwhile is answered by this read
     }
 
     fails = ok ? 0 : fails + 1;

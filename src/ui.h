@@ -17,7 +17,9 @@ struct UiState {
   float peakRollL = 0, peakRollR = 0;   // positive magnitudes
   float peakPitchUp = 0, peakPitchDn = 0;
   Screen screen = SCREEN_SPEED;
-  float holdProgress = 0;               // 0..1 long-press progress (0 = not pressing)
+  bool  menuOpen = false;               // action menu over the screen (menu.h)
+  int8_t menuPressed = -1;              // menu button being held, -1 = none
+  float holdProgress = 0;               // 0..1 how far the held button has filled
   bool  leveling = false;               // level calibration in progress
   bool  levelSet = true;                // a level reference is stored
   bool  sensorOk = true;                // tilt sensor (remote IMU) delivering; false = "NO SENSOR"

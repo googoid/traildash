@@ -13,10 +13,9 @@
 #define BUZZER_ALARM         1       // 1 = chirp while any angle is in the red zone
 #define BACKLIGHT_PERCENT    85      // 0..100
 
-#define LONG_PRESS_MS        2000    // hold to set "level"
-#define DOUBLE_TAP_MS        350     // double-tap resets peak values
-#define SWIPE_START_PX       25      // finger moved this far sideways: a swipe (no tap / hold)
-#define SWIPE_MIN_PX         60      // released at least this far: change screen (left = next)
+#define LONG_PRESS_MS        1300    // hold a menu button this long to do its action
+#define MENU_HOLD_MS         500     // hold the screen this long to open the menu; shorter = a tap
+#define MENU_TIMEOUT_MS      10000   // the menu closes by itself when left alone
 
 // SD card
 #define LOG_ENABLED          1       // drive log CSV, one file per power-up
@@ -34,8 +33,6 @@
 #define OBD_REPLY_TIMEOUT_MS 150     // an ECU answers within 50 ms (ISO 15765-4 P2)
 #define OBD_RETRY_MS         3000    // pause between requests while the car doesn't answer
 #define OBD_ROUND_MS         100     // speed / rpm / airflow are read this often
-#define OBD_DTC_WATCH_MS     5000    // fault codes are read this often while their screen shows,
-#define OBD_DTC_IDLE_MS      60000   // ... and this often otherwise
 #define OBD_CLEAR_TIMEOUT_MS 2000    // clearing the codes: the ECU erases memory before it answers
 // Probe: log the Toyota gear / selector data blocks to /incl/probe.txt when they change
 #define OBD_PROBE            1       // config.txt: obd_probe
@@ -124,7 +121,6 @@
 #define PIN_BACKLIGHT   6
 #define PIN_TOUCH_INT   16
 #define PIN_BAT_ADC     4
-#define PIN_BOOT_BTN    0
 // microSD, 1-bit SDMMC. CLK/CMD are the panel's init SPI pins (free after display init); D3 = EXIO4.
 #define PIN_SD_CLK      2
 #define PIN_SD_CMD      1

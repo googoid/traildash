@@ -324,8 +324,8 @@ final class LinkManager: NSObject, ObservableObject {
         for waiter in waiters.values { waiter.resume(returning: result) }
     }
 
-    /// Make this phone the device's paired phone. The device must be in pairing mode (hold its
-    /// AIR screen for 2 s). Whichever phone was paired before is locked out.
+    /// Make this phone the device's paired phone. The device must be in pairing mode (PAIRING in
+    /// its menu). Whichever phone was paired before is locked out.
     @MainActor
     func pair() async throws {
         let key = PairingStatus.newKey()

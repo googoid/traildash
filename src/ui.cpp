@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "gfx.h"
+#include "menu.h"
 #include "config.h"
 #include "settings.h"
 #include <string.h>
@@ -512,8 +513,7 @@ static void renderPeaks(const UiState& s) {
   peakCell(315, 200, "ROLL RIGHT", s.peakRollR, frameSettings.rollWarnDeg, frameSettings.rollDangerDeg, 1);
   peakCell(165, 320, "NOSE UP", s.peakPitchUp, frameSettings.pitchWarnDeg, frameSettings.pitchDangerDeg, -1);
   peakCell(315, 320, "NOSE DOWN", s.peakPitchDn, frameSettings.pitchWarnDeg, frameSettings.pitchDangerDeg, 1);
-  gfx.text(font_tiny, "DOUBLE-TAP TO RESET", CX, 412, DIM, 0);
-  gfx.text(font_tiny, s.levelSet ? "LEVEL REFERENCE SET" : "LEVEL NOT SET  -  HOLD 2 s", CX, 432,
+  gfx.text(font_tiny, s.levelSet ? "LEVEL REFERENCE SET" : "LEVEL NOT SET", CX, 432,
            s.levelSet ? 0x4E5D6B : AMBER, 0);
 }
 
@@ -729,9 +729,6 @@ static void renderCompare(const UiState& s) {
     if (fabsf(p) >= 0.5f && s.cmpSuggestPct > -900) {   // the value to enter in the phone app
       snprintf(b, sizeof b, "SET SPEED CORRECTION %+.1f %%", s.cmpSuggestPct);
       gfx.text(font_tiny, b, CX, 434, TXT, 0);
-      gfx.text(font_tiny, "HOLD 2 s TO RESET", CX, 450, 0x4E5D6B, 0);
-    } else {
-      gfx.text(font_tiny, "HOLD 2 s TO RESET", CX, 438, 0x4E5D6B, 0);
     }
   } else {
     gfx.text(font_tiny, "AVERAGE", CX, 384, DIM, 0);
@@ -881,7 +878,6 @@ static void renderAir(const UiState& s) {
 }
 
 // Fault codes (OBD): the warning lamp, the stored codes, the pending ones.
-static bool dtcAny(const UiState& s) { return s.dtcCount[0] || s.dtcCount[1] || s.dtcMil > 0; }
 
 static void renderDtc(const UiState& s) {
   gfx.text(font_small, "FAULT CODES", CX, 92, ACCENT, 0);
@@ -932,7 +928,6 @@ static void renderDtc(const UiState& s) {
       y += rowH * ((shown[k] + perRow - 1) / perRow) + gap;
     }
   }
-  if (dtcAny(s)) gfx.text(font_tiny, "HOLD 2 s TO CLEAR", CX, 424, 0x4E5D6B, 0);
 }
 
 // Display diagnostics: single-pixel lines, per-channel ramps, AA shapes.
@@ -967,7 +962,7 @@ static void renderTestPattern() {
 }
 
 // ------------------------------------------------------------------ overlays
-// a row along the bottom edge, left to right in screen order (swipe left = next).
+// a row along the bottom edge, left to right in screen order (tap the right half = next).
 // Not on the inclinometer screen: its pitch pointer sits right there whenever the car is level.
 static void pageDots(const UiState& s) {
   if (s.screen == SCREEN_DUAL) return;
@@ -978,6 +973,37 @@ static void pageDots(const UiState& s) {
   }
 }
 
+// The screen dimmed, with its buttons (menu.h). The held button fills from the left. Pairing is red and restart amber, the screen's own buttons plain.
+static void actionMenu(const UiState& s) {
+  gfx.rect(0, 0, 480, 480, Paint(0x03060A, 0.88f));
+  menu::Item it[menu::MAX_ITEMS];
+  const int n = menu::items(s.screen, it);
+  for (int i = 0; i < n; i++) {
+    const menu::Item& b = it[i];
+    const float r = b.h / 2.f;
+    const int textY = b.y + b.h / 2 + 9;
+    const uint32_t c = b.action == menu::ACT_PAIRING ? RED : b.action == menu::ACT_RESTART ? AMBER : ACCENT;
+    if (b.global) {   // tinted, with an outline
+      gfx.roundRect(b.x, b.y, b.w, b.h, r, Paint(scaleColor(c, 0.14f)));
+      gfx.path_.clear();
+      gfx.path_.roundRect(b.x, b.y, b.w, b.h, r);
+      gfx.path_.roundRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, r - 2);
+      gfx.fill(gfx.path_, Paint(c, 0.75f));
+      gfx.text(font_med, b.label, CX, textY, c, 0);
+    } else {
+      gfx.roundRect(b.x, b.y, b.w, b.h, r, Paint(0x1D2A37));
+      gfx.text(font_med, b.label, CX, textY, TXT, 0);
+    }
+    if (i == s.menuPressed && s.holdProgress > 0) {
+      gfx.setClip(b.x, b.y, b.x + (int)lroundf(b.w * clampf(s.holdProgress, 0, 1)), b.y + b.h);
+      gfx.roundRect(b.x, b.y, b.w, b.h, r, Paint(c));
+      gfx.text(font_med, b.label, CX, textY, 0x03060A, 0);
+      gfx.resetClip();
+    }
+  }
+  gfx.text(font_tiny, "hold a button to use it", CX, 428, DIM, 0);
+}
+
 static void overlays(const UiState& s) {
   if (inDanger(s)) {   // soft glow is baked into the background; pulse a thin rim on top
     float a = 0.5f + 0.5f * sinf(s.t * 9.f);
@@ -985,24 +1011,15 @@ static void overlays(const UiState& s) {
   }
   pageDots(s);
 
-  if (s.holdProgress > 0.02f || s.leveling) {
+  if (s.menuOpen) {
+    actionMenu(s);
+  } else if (s.leveling) {
     gfx.circle(CX, CY, 150, Paint(0x03060A, 0.86f));
     gfx.ring(CX, CY, 150, 151.5f, Paint(ACCENT, 0.35f));
-    if (s.leveling) {
-      float a0 = fmodf(s.t * 360.f, 360.f);
-      gfx.arc(CX, CY, 130, 136, a0, a0 + 90, Paint(ACCENT));
-      gfx.text(font_med, "LEVELING", CX, 238, TXT, 0);
-      gfx.text(font_tiny, "keep the car still", CX, 264, DIM, 0);
-    } else {
-      gfx.arc(CX, CY, 130, 136, 0, 360.f * clampf(s.holdProgress, 0, 1), Paint(ACCENT));
-      const bool spd = s.screen == SCREEN_SPEED, eng = s.screen == SCREEN_ENGINE, cmp = s.screen == SCREEN_COMPARE;
-      const bool dtc = s.screen == SCREEN_DTC;
-      gfx.text(font_med, spd ? "RESET TRIP" : eng ? "RESET TRIP B" : cmp ? "RESET AVERAGE" : dtc ? "CLEAR CODES" : "SET LEVEL",
-               CX, 236, TXT, 0);
-      gfx.text(font_tiny, spd ? "clears trip & max speed" : eng ? "clears trip B & avg fuel"
-                        : cmp ? "starts the comparison over" : dtc ? "also resets the monitors"
-                        : "park level & keep holding", CX, 262, DIM, 0);
-    }
+    float a0 = fmodf(s.t * 360.f, 360.f);
+    gfx.arc(CX, CY, 130, 136, a0, a0 + 90, Paint(ACCENT));
+    gfx.text(font_med, "LEVELING", CX, 238, TXT, 0);
+    gfx.text(font_tiny, "keep the car still", CX, 264, DIM, 0);
   }
 
   if (s.toast && s.toastAge < 2.6f) {

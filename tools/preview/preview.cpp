@@ -49,11 +49,11 @@ int main(int argc, char** argv) {
     {"dual_warn",    mk(SCREEN_DUAL, 17.f, 23.6f)},
     {"dual_danger",  mk(SCREEN_DUAL, -38.f, 31.f)},
     {"peaks",        mk(SCREEN_PEAKS, 0, 0)},
-    {"hold",         mk(SCREEN_DUAL, 2.f, 1.f)},
+    {"menu_dual",       mk(SCREEN_DUAL, 2.f, 1.f)},
     {"toast",        mk(SCREEN_DUAL, 0.f, 0.f)},
     {"speed",        mk(SCREEN_SPEED, 2.f, 1.f)},
     {"speed_nophone",mk(SCREEN_SPEED, 2.f, 1.f)},
-    {"speed_hold",   mk(SCREEN_SPEED, 2.f, 1.f)},
+    {"menu_speed",   mk(SCREEN_SPEED, 2.f, 1.f)},
     {"speed_obd",    mk(SCREEN_SPEED, 2.f, 1.f)},
     {"speed_obd_wait", mk(SCREEN_SPEED, 2.f, 1.f)},
     {"dual_nosensor", mk(SCREEN_DUAL, 0.f, 0.f)},
@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
     {"engine_off",    mk(SCREEN_ENGINE, 0.f, 0.f)},
     {"compare",       mk(SCREEN_COMPARE, 0.f, 0.f)},
     {"compare_start", mk(SCREEN_COMPARE, 0.f, 0.f)},
-    {"engine_hold",   mk(SCREEN_ENGINE, 0.f, 0.f)},
+    {"menu_engine",   mk(SCREEN_ENGINE, 0.f, 0.f)},
     {"speed_fast",    mk(SCREEN_SPEED, 0.f, 0.f)},
     {"speed_longtrip", mk(SCREEN_SPEED, 0.f, 0.f)},
     {"power_charging", mk(SCREEN_POWER, 0.f, 0.f)},
@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
     {"dtc_none",      mk(SCREEN_DTC, 0.f, 0.f)},
     {"dtc_codes",     mk(SCREEN_DTC, 0.f, 0.f)},
     {"dtc_many",      mk(SCREEN_DTC, 0.f, 0.f)},
-    {"dtc_hold",      mk(SCREEN_DTC, 0.f, 0.f)},
+    {"menu_dtc",      mk(SCREEN_DTC, 0.f, 0.f)},
     {"dtc_off",       mk(SCREEN_DTC, 0.f, 0.f)},
     {"dtc_reading",   mk(SCREEN_DTC, 0.f, 0.f)},
   };
@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
   dtc(36, 1, {"P0171", "P0300"}, 2, {"P0420"}, 1);
   dtc(37, 1, {"P0171", "P0174", "P0300", "P0301", "P0303", "P0420"}, 9, {"P0442", "C1201"}, 2);
   dtc(38, 1, {"P0171"}, 1, {}, 0);
-  shots[38].s.holdProgress = 0.5f;
+  shots[38].s.menuOpen = true; shots[38].s.menuPressed = 1; shots[38].s.holdProgress = 0.5f;
   shots[39].s.obdState = 3;
   shots[40].s.obdState = 4; shots[40].s.dtcState = DTC_READING;
   {   // charging from the car while driving, 1 h 25 to full
@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
     e.nav = NAV_OBD; e.speedKmh = 143; e.maxKmh = 158; e.tripKm = 212.4f; e.tripBKm = 612.7f; e.avgL100 = 14.6f;
     e.rpm = 2900; e.gear = 5; e.selector = 'D';
   }
-  shots[18].s.obdState = 4; shots[18].s.rpm = 760; shots[18].s.holdProgress = 0.55f;
+  shots[18].s.obdState = 4; shots[18].s.rpm = 760; shots[18].s.menuOpen = true; shots[18].s.menuPressed = 2; shots[18].s.holdProgress = 0.55f;
   shots[16].s.obdKmh = 103; shots[16].s.gpsKmh = 98.6f; shots[16].s.cmpKm = 37.2f; shots[16].s.cmpPct = 4.3f; shots[16].s.cmpSuggestPct = -4.1f;
   shots[17].s.obdKmh = 12; shots[17].s.gpsKmh = -1;
   {   // cruising, warm
@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
   }
   shots[15].s.obdState = 3;
   shots[11].s.sensorOk = false;
-  shots[4].s.holdProgress = 0.62f;
+  shots[4].s.menuOpen = true; shots[4].s.menuPressed = 1; shots[4].s.holdProgress = 0.62f;
   shots[5].s.toast = "LEVEL SET"; shots[5].s.toastAge = 1.0f;
   for (int i = 6; i <= 8; i++) { shots[i].s.maxKmh = 112; shots[i].s.tripKm = 48.6f; }
   shots[6].s.nav = NAV_LIVE; shots[6].s.speedKmh = 87.4f; shots[6].s.courseDeg = 47.f;
@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
   shots[9].s.tripBKm = 612.7f;
   shots[9].s.nav = NAV_OBD; shots[9].s.speedKmh = 64; shots[9].s.courseDeg = 47.f; shots[9].s.rpm = 2350; shots[9].s.gear = 3; shots[9].s.selector = 'D';
   shots[10].s.nav = NAV_LIVE; shots[10].s.speedKmh = 63; shots[10].s.courseDeg = 47.f; shots[10].s.obdNote = "OBD NO ANSWER";
-  shots[8].s.nav = NAV_LIVE; shots[8].s.speedKmh = 0; shots[8].s.courseDeg = 312.f; shots[8].s.holdProgress = 0.45f; shots[8].s.selector = 'N';
+  shots[8].s.nav = NAV_LIVE; shots[8].s.speedKmh = 0; shots[8].s.courseDeg = 312.f; shots[8].s.menuOpen = true; shots[8].s.selector = 'N';
 
   for (auto& sh : shots) {
     auto t0 = std::chrono::high_resolution_clock::now();

@@ -21,7 +21,7 @@ OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired
   undocumented mode-21 data blocks (documented below, under GPS speed).
 - **Engine screen** — rpm, coolant, battery voltage, instant and average fuel use from the MAF sensor.
 - **Fault codes** — the engine computer's stored and pending codes (P0171 ...) and the check engine
-  lamp's state; a hold clears them.
+  lamp's state; the menu's CLEAR CODES clears them.
 - **Speed check** — compares the car's speed to GPS and tells you the speedometer / tyre-size
   correction to enter.
 - **Power station** — charge level, charging and output power and time to full / empty of an
@@ -54,8 +54,8 @@ OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired
 2. Wire the MPU-6050 to the XIAO (see [Remote IMU](#remote-imu-remote--the-tilt-sensor)) and flash it:
    `cd remote && pio run -t upload`
 3. Mount the sensor rigidly and park on flat ground. Tap through to the **inclinometer**
-   (ROLL / PITCH), wait for live angles, then **hold for 2 s** and keep still until **LEVEL SET**.
-   A hold on the speed screen resets trip A and max speed.
+   (ROLL / PITCH), wait for live angles, then hold the screen until the menu opens, **hold SET LEVEL until it has filled** and keep still until
+   **LEVEL SET**.
 4. Optional: build the iPhone app (`ios/`), wire the CAN transceiver to the OBD port, insert a microSD card.
 
 The default **CAN LISTEN** mode records bus traffic without sending requests. On the 2005 4Runner it
@@ -69,16 +69,22 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 
 | Action | Effect |
 |---|---|
-| Tap | Next screen: speed → engine → inclinometer → peaks → speed check → power → air bags → fault codes. The screen shown is remembered across power-ups (SD card). |
-| Swipe left / right | Next / previous screen |
-| Hold 2 s on the inclinometer, peaks or power screen | **Set level** — park on flat ground first. Without an SD card the screen blinks briefly while saving. |
-| Hold 2 s on the speed screen | Reset max speed and trip (A) |
-| Hold 2 s on the engine screen | Reset trip B and average fuel use |
-| Hold 2 s on the speed check screen | Restart the car-vs-GPS average |
-| Hold 2 s on the air bag screen | Open Bluetooth **pairing** for a minute (see [Pairing](#pairing)) |
-| Hold 2 s on the fault code screen | **Clear the car's fault codes** (standing still, ignition on) |
-| Double-tap | Reset peak angles |
-| BOOT button | Short = next screen, long = same as hold |
+| Tap the right / left half | Next / previous screen: speed → engine → inclinometer → peaks → speed check → power → air bags → fault codes. The screen shown is remembered across power-ups (SD card). |
+| Hold (½ s) | Opens the **menu**: the screen's own actions, then the ones every screen has |
+| In the menu: hold a button 1.3 s | The button fills while held, then its action runs. Let go early or slide off and nothing happens. |
+| In the menu: tap beside the buttons | Closes it (it also closes after 10 s left alone) |
+
+| Menu button | On | Effect |
+|---|---|---|
+| SET LEVEL | inclinometer, peaks | **Set level** — park on flat ground first. Without an SD card the screen blinks briefly while saving. |
+| RESET PEAKS | inclinometer, peaks | Reset peak angles |
+| RESET TRIP A | speed | Reset max speed and trip A |
+| RESET TRIP B | engine | Reset trip B and average fuel use |
+| RESET AVERAGE | speed check | Restart the car-vs-GPS average |
+| REFRESH | fault codes | Read the fault codes again |
+| CLEAR CODES | fault codes | **Clear the car's fault codes** (standing still, ignition on) |
+| PAIRING (red) | every screen | Open Bluetooth **pairing** for a minute (see [Pairing](#pairing)) |
+| RESTART (amber) | every screen | Restart TrailDash (trips are saved first) |
 
 Mount the display wherever you like; the angles come from the remote IMU (below). Mount that
 rigidly, then **set level once** on flat ground with it connected. If sensor data stops
@@ -91,8 +97,8 @@ The Bluetooth link is not encrypted and its IDs are public (they are in this rep
 box TrailDash therefore takes settings, resets and sensor data from any device in range. Pair once to
 close that:
 
-1. With the tilt sensor and the air pressure board powered and connected, hold the **air bag screen**
-   for 2 s (or the BOOT button on that screen). The display shows **PAIRING OPEN 60 S**.
+1. With the tilt sensor and the air pressure board powered and connected, hold the screen until the
+   menu opens, then hold **PAIRING** until it has filled. The display shows **PAIRING OPEN 60 S**.
 2. Within that minute, tap *TrailDash Link → TrailDash tab → Phone Link → Pair This Phone*.
 
 The display confirms with **PHONE PAIRED**, **TILT SENSOR PAIRED** and **AIR SENSOR PAIRED**. From then on
@@ -119,8 +125,8 @@ Then run it on the iPhone and allow Location and Bluetooth.
 - Max speed and the two trips (A and B) are computed on the device and kept on the SD card (without
   a card they reset at power-up). They count only the car's own (OBD) speed, with the speed
   correction: distance is speed × time, so nothing is counted without OBD — GPS speed
-  is still shown then, but not added to the trips. Trip A resets with max speed (hold on the speed
-  screen), trip B with the average fuel use (hold on the engine screen), so B can run long-term.
+  is still shown then, but not added to the trips. Trip A resets with max speed (menu on the speed
+  screen), trip B with the average fuel use (menu on the engine screen), so B can run long-term.
 - With the CAN transceiver on the OBD port, speed comes from the car instead (status shows **OBD**);
   see `src/obd.cpp` and [OBD wiring](docs/obd-wiring.md).
 - The **speed screen** looks like a car cluster: a rev needle (OBD rpm; it rests on 0 without OBD,
@@ -141,9 +147,9 @@ Then run it on the iPhone and allow Location and Bluetooth.
   minutes on petrol while warming up then read a little high.
 - The **fault code** screen (OBD only) shows whether the check engine lamp is on, the **stored**
   codes (confirmed faults, what lights the lamp) and the **pending** ones (seen once, not confirmed
-  yet), up to six of each. They are read from the engine computer when the car is found, every 5 s
-  while the screen shows and once a minute otherwise; changes are logged to `obd.txt`.
-  A 2 s hold **clears** them (OBD mode 04) — only with the car standing, and only when there is
+  yet), up to six of each. They are read from the engine computer when this screen comes up, and again
+  only with **REFRESH** in its menu — never in the background; changes are logged to `obd.txt`.
+  **CLEAR CODES** in the menu clears them (OBD mode 04) — only with the car standing, and only when there is
   something to clear. Clearing also erases the freeze frame and resets the readiness monitors
   and the fuel trims the engine has learned, so read the codes first; a fault that is still there
   comes back. Some cars refuse with the engine running ("CODES NOT CLEARED"): ignition on, engine
