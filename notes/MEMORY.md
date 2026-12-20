@@ -6,7 +6,7 @@
 - [Toyota selector decode](toyota-selector-decode.md) — 21D9 C/D = R/D/4/3/2/L, 21E6 0x04 = brake, P vs N not available
 - [Panel settings corruption in the car](panel-settings-corruption.md) — washed-out greys/ghosting until restart; slide dropped, refresh workaround on branch `stash/panel-refresh-workaround`
 - [EcoFlow Delta 2 BLE](ecoflow-delta2-ble.md) — advert byte = level; encrypted login works; flaky while the unit is half asleep
-- [GY-230 CAN modules don't drive](gy230-can-modules.md) — blue VP230 boards receive but never transmit; use TJA1051T/3 or genuine SN65HVD230
+- [GY-230 CAN modules: test each one](gy230-can-modules.md) — first two blue VP230 boards never transmitted; a newer one works — bench-test each one
 - [iOS signing team](ios-signing-team.md) — always sign TrailDash Link with the paid team in ios/Local.xcconfig, never the free personal team
 - [LPG consumption baseline](lpg-consumption-baseline.md) — 25.4 L/100 km over 22 tanks; fills ≤ ~79 L; app uses TrailDash's own km, not the car's
 - [UART header = CAN](uart-header-can.md) — CAN transceiver on GPIO43/44; cut off while the UART USB-C port is plugged in, use the native one

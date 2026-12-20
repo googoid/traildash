@@ -285,7 +285,9 @@ pins, listen-only mode, status messages and the Toyota gear decoding:
 
 `src/config.h` holds the defaults (and filter tuning). With a microSD card (FAT32) in the display,
 the user settings are in `/incl/config.txt` — written with the defaults on first start; edit it on a
-computer and restart. Use `1` or `true` for enabled and `0` or `false` for disabled.
+computer and restart, or send `C<key> = <value>` over USB serial (e.g. `Ccan_listen = 0`), which saves it like a
+change from the app (CAN and Bluetooth adapter settings still need a restart).
+Use `1` or `true` for enabled and `0` or `false` for disabled.
 An invalid `can_listen` value selects listen-only mode. The CAN mode, air bag
 limits and EcoFlow account ID are local settings and cannot be changed from the phone. The card also stores:
 

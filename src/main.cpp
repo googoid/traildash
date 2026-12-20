@@ -433,6 +433,20 @@ static void consoleTask(void*) {
           Serial.printf("[ef] ecoflow_user %s\n", cfg.ecoflowUser[0] ? "set" : "cleared");
         else Serial.println("[ef] invalid user ID");
       }
+      else if (c == 'C') {   // "C<key> = <value>": any config.txt setting, saved like a phone app change
+        char line[128];
+        size_t n = 0;
+        uint32_t t0 = millis();
+        while (n < sizeof line - 1 && millis() - t0 < 500) {
+          int d = Serial.read();
+          if (d < 0) { delay(2); continue; }
+          if (d == '\n' || d == '\r') break;
+          line[n++] = (char)d;
+        }
+        line[n] = 0;
+        Serial.printf("[config] %s: %s (some settings need a restart)\n", line,
+                      settings::update(line) ? "set" : "rejected");
+      }
       else if (c == 'w') openPairing();
       else if (c == 'W') { pairing::forget(); Serial.println("[pair] pairing forgotten: the BLE link is open"); }
       else if (c == 'k') obd::requestSelfTest();
