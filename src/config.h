@@ -78,6 +78,8 @@
 // Remote IMU (remote/: XIAO ESP32-C6 + MPU-6050) — the only tilt sensor
 #define REMOTE_FORWARD       "+x"    // remote sensor axis pointing (roughly) forward: +x -x +y -y +z -z
 #define REMOTE_STALE_MS      500     // no samples this long -> "NO SENSOR"
+#define REMOTE_GAP_MS        100     // a packet this late (they come every 40 ms) is counted (serial 'i')
+#define IMU_LOG              0       // record the tilt filter's input to /incl/imu.bin (config.txt: imu_log)
 
 // Air bag pressure (air/: XIAO ESP32-C6 + two 0-100 psi sensors)
 #define AIR_LOW_PSI          5       // AIR screen: red below / above these limits (config.txt: air_low, air_high)

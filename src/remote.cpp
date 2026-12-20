@@ -15,7 +15,7 @@ static uint32_t lastRxMs = 0;
 static uint16_t nextSeq = 0;
 static bool haveSeq = false;
 static bool restarted = false;
-static Stats st = {0, 0, 0, 0};
+static Stats st = {};
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
 static constexpr uint16_t NO_CONN = 0xFFFF;
@@ -46,6 +46,9 @@ void onPacket(const uint8_t* p, size_t n, uint16_t c) {
   if (haveSeq) {
     uint16_t gap = (uint16_t)(seq - nextSeq);
     if (gap && gap < 0x8000) st.lost += gap;
+    const uint32_t waited = now - lastRxMs;   // since the last packet of this connection
+    if (waited >= REMOTE_GAP_MS) st.gaps++;
+    if (waited > st.maxGapMs) st.maxGapMs = waited;
   }
   nextSeq = seq + cnt;
   haveSeq = true;

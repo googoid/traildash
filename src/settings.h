@@ -19,6 +19,7 @@ struct Settings {
   uint8_t backlight = BACKLIGHT_PERCENT;
   bool log = LOG_ENABLED;              // drive log CSV on the SD card
   float logIntervalS = LOG_INTERVAL_S;
+  bool imuLog = IMU_LOG;               // record the tilt filter's input to imu.bin (tools/replay)
   char remoteForward[3] = REMOTE_FORWARD;   // its axis that points forward: "+x" .. "-z"
   float redlineRpm = ENGINE_REDLINE_RPM;    // rev gauge red zone
   bool obdProbe = OBD_PROBE;           // log Toyota mode-21 data blocks to probe.txt

@@ -23,6 +23,7 @@
 #include "tilt.h"
 #include "ui.h"
 #include "gfx.h"
+#include "imu_log.h"
 #include "ble.h"
 #include "obd.h"
 #include "obd_proto.h"
@@ -34,6 +35,7 @@
 #include "remote.h"
 #include "settings.h"
 #include "storage.h"
+#include "text_ring.h"
 #include "trip.h"
 #include "vehicle.h"
 #include "version.h"
@@ -74,6 +76,42 @@ static void printBootMarks() {
 
 static void showToast(const char* msg) {
   toast.publish({msg, (uint32_t)millis()});
+}
+
+// IMU recording (imu_log.h, config.txt: imu_log): the sensor task appends what it feeds the tilt
+// filter, the SD task writes it to imu.bin. A full buffer drops whole records and says how many.
+static constexpr size_t IMU_LOG_BUF = 64 * 1024;   // ~20 s
+static TextRing imuRing;                           // PSRAM; guarded by imuMux
+static portMUX_TYPE imuMux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t imuDropped = 0, imuDroppedTotal = 0;   // guarded by imuMux
+static void imuRecord(const imulog::Record& r) {
+  if (!imuRing.ready()) return;
+  portENTER_CRITICAL(&imuMux);
+  bool ok = true;
+  if (imuDropped) {
+    const imulog::Record g = imulog::dropped(millis(), imuDropped);
+    ok = imuRing.push((const char*)g.bytes, g.n);
+    if (ok) imuDropped = 0;
+  }
+  if (!ok || !imuRing.push((const char*)r.bytes, r.n)) { imuDropped++; imuDroppedTotal++; }
+  portEXIT_CRITICAL(&imuMux);
+}
+// What the filter starts from: at power-up, and again with every new mount.
+static void imuRecordStart() {
+  float m[9];
+  const bool stored = tilt::getMount(m);
+  imuRecord(imulog::start(millis(), m, stored, cfg.remoteForward));
+}
+static size_t takeImu(char* out, size_t size) {   // SD task; the copy runs without the lock (text_ring.h)
+  portENTER_CRITICAL(&imuMux);
+  const size_t n = imuRing.ready() ? imuRing.begin(size) : 0;
+  portEXIT_CRITICAL(&imuMux);
+  if (!n) return 0;
+  imuRing.copy(out, n);
+  portENTER_CRITICAL(&imuMux);
+  imuRing.end(n);
+  portEXIT_CRITICAL(&imuMux);
+  return n;
 }
 
 static void resetPeaks() {
@@ -123,6 +161,7 @@ static void startLevel() {
   if (vs.leveling) return;
   if (!vs.sensorOk) { showToast("NO SENSOR"); return; }
   tilt::startLevelCalibration();
+  imuRecord(imulog::event(imulog::LEVEL, millis()));
   vs.leveling = true;
 }
 
@@ -168,6 +207,7 @@ static void sensorTask(void*) {
   Attitude a = tilt::attitude();
   trip::Computer tripComputer;
   esp_task_wdt_add(nullptr);   // a hang here (tilt, alarm, touch) restarts the device
+  imuRecordStart();
 
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(4));   // 250 Hz
@@ -182,9 +222,11 @@ static void sensorTask(void*) {
     if (samples.live != live || samples.restarted) {
       live = samples.live;
       tilt::reseed();
+      imuRecord(imulog::event(imulog::RESEED, millis()));
       vs.sensorOk = false;
       Serial.printf("[imu] remote sensor %s\n", live ? "live" : "LOST");
     }
+    if (samples.count) imuRecord(imulog::samples(millis(), samples.dt, batch, samples.count));
     for (int i = 0; i < samples.count; i++) {
       tilt::update(batch[i], samples.dt);
       if (tilt::seeding()) continue;   // attitude holds until the filter is seeded
@@ -206,6 +248,7 @@ static void sensorTask(void*) {
       vs.leveling = false;
       if (level == tilt::LevelState::Applied) {
         vs.levelSet = true;
+        imuRecordStart();   // the new mount
         pkPitch = a.pitch;
         pkRoll = a.roll;
         resetPeaks();
@@ -314,8 +357,13 @@ static void sensorTask(void*) {
         vs.fuelLph = out.fuelLph;
         vs.fuelL100 = out.fuelL100;
         // the tilt filter takes accelerating / braking out of the pitch (OBD: faster and steadier than GPS)
-        if (obdSpeed) tilt::setSpeed(out.carKmh / 3.6f, od.speedMs, 0);
-        else if (in.gpsSpeed) tilt::setSpeed(f.speedMs, f.rxMs, 1);
+        if (obdSpeed || in.gpsSpeed) {
+          const float mps = obdSpeed ? out.carKmh / 3.6f : f.speedMs;
+          const uint32_t readingMs = obdSpeed ? od.speedMs : f.rxMs;
+          const uint8_t source = obdSpeed ? 0 : 1;
+          tilt::setSpeed(mps, readingMs, source);
+          imuRecord(imulog::speed(now, mps, readingMs, source));
+        }
       }
 
       // engine screen: OBD values
@@ -373,10 +421,16 @@ static void consoleTask(void*) {
       else if (c == 'i') {
         const Vehicle v = vehicle.read();
         remote::Stats rs = remote::stats();
-        Serial.printf("[remote] %s%s, %lu packets, %lu samples, %lu lost, %lu overflow\n",
+        Serial.printf("[remote] %s%s, %lu packets, %lu samples, %lu lost, %lu overflow, %lu late packets, longest wait %lu ms\n",
                       remote::connected() ? "connected" : "not connected", v.sensorOk ? " (live)" : "",
                       (unsigned long)rs.packets, (unsigned long)rs.samples, (unsigned long)rs.lost,
-                      (unsigned long)rs.overflow);
+                      (unsigned long)rs.overflow, (unsigned long)rs.gaps, (unsigned long)rs.maxGapMs);
+        if (imuRing.ready()) {
+          portENTER_CRITICAL(&imuMux);
+          const uint32_t dropped = imuDroppedTotal;
+          portEXIT_CRITICAL(&imuMux);
+          Serial.printf("[remote] recording to imu.bin, %lu records dropped\n", (unsigned long)dropped);
+        }
       }
       else if (c == 'v') {
         const Vehicle v = vehicle.read();
@@ -722,6 +776,7 @@ static void storageTask(void*) {
     storage::appendText("obd.txt", b, n);
     if (obd::probing()) storage::appendText("probe.txt", b, n, 32u << 20);
   }
+  if (imuRing.ready()) storage::appendText("imu.bin", "", 0, 32u << 20);   // a long one becomes imu.bin.old here
   uint32_t lastLog = 0, lastSync = millis(), lastObd = 0;
   pairing::Store link;        // BLE pairing waiting for the card
   bool linkPending = false;
@@ -827,6 +882,10 @@ static void storageTask(void*) {
       for (int k = 0; cb && k < 4 && (n = obd::takeCan(cb, 16384)) > 0; k++) {
         if (!storage::appendText("can.txt", cb, n, CAN_LOG_MAX_BYTES) || n < 16384) break;
       }
+      // IMU recording: binary, never rotated while it runs (a record would be cut in two)
+      for (int k = 0; cb && k < 4 && (n = takeImu(cb, 16384)) > 0; k++) {
+        if (!storage::appendText("imu.bin", cb, n, SIZE_MAX) || n < 16384) break;
+      }
       n = ob ? obd::takeProbe(ob, 4096) : 0;
       if (n) storage::appendText("probe.txt", ob, n, 32u << 20);
       n = ob ? ecoflow::takeLog(ob, 4096) : 0;
@@ -881,6 +940,10 @@ void setup() {
   if (!storage::mounted()) showToast("NO SD CARD");
   else if (storage::hadError()) showToast("SD CONFIG FAILED");
 
+  if (cfg.imuLog && storage::mounted()) {
+    imuRing.init((char*)heap_caps_malloc(IMU_LOG_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), IMU_LOG_BUF);
+    Serial.printf("[imu] recording to imu.bin%s\n", imuRing.ready() ? "" : " FAILED: no memory");
+  }
   vehicle.publish(vs);   // what the card had: the first frame shows it
   xTaskCreatePinnedToCore(renderTask, "render", 8192, nullptr, 3, nullptr, 0);
   xTaskCreatePinnedToCore(sensorTask, "sensors", 6144, nullptr, 5, nullptr, 1);

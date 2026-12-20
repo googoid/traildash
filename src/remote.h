@@ -26,7 +26,9 @@ struct Batch {
 };
 Batch take(ImuSample* out, int max);
 
-struct Stats { uint32_t packets, samples, lost, overflow; };
+// lost: samples missing by their numbers. gaps: packets that came REMOTE_GAP_MS or more after
+// the one before (they come every 40 ms); maxGapMs: the longest wait on a connection.
+struct Stats { uint32_t packets, samples, lost, overflow, gaps, maxGapMs; };
 Stats stats();
 
 }  // namespace remote

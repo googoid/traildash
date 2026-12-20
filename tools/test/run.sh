@@ -16,6 +16,13 @@ c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -DTRAILDASH_SD_MOUNT='"."' \
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
   src/settings.cpp src/sensors.cpp src/remote.cpp src/tilt.cpp tools/test/sensors_test.cpp -o .pio/test/sensors_test
 .pio/test/sensors_test
+# IMU recording: what the filter gave while recording = what the replay tool gives from the file
+c++ -std=c++17 -O2 -Wall -Itools/test/host -Itools/replay -Isrc -Ishared \
+  src/settings.cpp src/tilt.cpp tools/test/replay_test.cpp -o .pio/test/replay_test
+.pio/test/replay_test .pio/test/imu_test.bin .pio/test/imu_live.csv
+tools/replay/build.sh >/dev/null
+.pio/test/imu_replay .pio/test/imu_test.bin > .pio/test/imu_replay.csv 2>/dev/null
+cmp .pio/test/imu_live.csv .pio/test/imu_replay.csv
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -Ishared \
   src/settings.cpp src/air.cpp tools/test/air_test.cpp -o .pio/test/air_test
 .pio/test/air_test

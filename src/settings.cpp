@@ -116,6 +116,7 @@ static bool applyLocal(Settings& s, const char* k, const char* v) {
     return false;
   }
   if (!strcmp(k, "can_log")) return boolean(v, s.canLog);
+  if (!strcmp(k, "imu_log")) return boolean(v, s.imuLog);
   if (!strcmp(k, "air_low") || !strcmp(k, "air_high")) {
     double d;
     if (!number(v, d) || d < 0 || d > 100) return false;
@@ -241,6 +242,9 @@ size_t format(char* out, size_t size) {
       "# Axis of the remote IMU board that points forward in the car: +x -x +y -y +z -z\n"
       "# (set level again after changing it)\n"
       "remote_forward = %s\n"
+      "# 1 = record what the tilt filter is fed to imu.bin, to replay it on a computer\n"
+      "# (tools/replay; about 12 MB an hour). Needs a restart.\n"
+      "imu_log = %d\n"
       "\n"
       "# Engine screen: rev gauge red zone from here, rpm\n"
       "redline = %g\n"
@@ -284,7 +288,7 @@ size_t format(char* out, size_t size) {
       "# registered to (digits). Empty = show only its charge level, without connecting.\n"
       "ecoflow_user = %s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
-      (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.remoteForward,
+      (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.remoteForward, cfg.imuLog ? 1 : 0,
       cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.canListen ? 1 : 0, cfg.canLog ? 1 : 0, cfg.obdElm ? 1 : 0, cfg.obdName, cfg.speedCorrPct, fuelName(cfg.fuel),
       cfg.airLowPsi, cfg.airHighPsi, cfg.airZeroMv[0], cfg.airGain[0], cfg.airZeroMv[1], cfg.airGain[1],
       cfg.airRatiometric ? 1 : 0, cfg.ecoflowUser);

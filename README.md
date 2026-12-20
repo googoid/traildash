@@ -290,7 +290,16 @@ cd remote && pio run -t upload
 - Without data for 0.5 s the gauge shows **NO SENSOR** (no angles, no alarm, peaks paused); when the
   sensor is back the filter re-seeds from it in ~0.1 s.
 - Raw samples (250 Hz, sent 10 per packet) go through the tilt filter on the display.
-  Protocol: `shared/imu_link.h`. Serial `i` on the display prints link statistics.
+  Protocol: `shared/imu_link.h`. Serial `i` on the display prints link statistics: samples lost,
+  packets that came late and the longest wait.
+- The sensor's settings are read back at start-up. If it stops answering, or comes back from a
+  brown-out asleep, the remote sets it up again within 100 ms (`shared/imu_health.h`); its serial
+  status counts read errors, set-ups and late samples.
+- **Recording for tuning**: `imu_log = 1` in config.txt (then restart) writes everything the tilt
+  filter is fed to `/incl/imu.bin` (samples, speed readings, Set Level, about 12 MB an hour).
+  `tools/replay/build.sh` builds a PC tool that runs the firmware's own filter over it:
+  `.pio/test/imu_replay imu.bin > angles.csv`. Change `TILT_*` in `src/config.h`, build again and
+  compare. Format: `src/imu_log.h`.
 
 ## Air bag pressure (`air/`)
 
@@ -348,12 +357,12 @@ the user settings are in `/incl/config.txt` — written with the defaults on fir
 computer and restart, or send `C<key> = <value>` over USB serial (e.g. `Ccan_listen = 0`), which saves it like a
 change from the app (CAN and Bluetooth adapter settings still need a restart).
 Use `1` or `true` for enabled and `0` or `false` for disabled.
-An invalid `can_listen` value selects listen-only mode. The CAN mode and bus log (`can_log`), air bag
+An invalid `can_listen` value selects listen-only mode. The CAN mode and bus log (`can_log`), the IMU recording (`imu_log`), air bag
 limits and EcoFlow account ID are local settings and cannot be changed from the phone. The card also stores:
 
 | File | Content |
 |---|---|
-| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off, CAN bus log on/off, Bluetooth ELM327 adapter on/off + name, air bag pressure limits and sensor calibration |
+| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, IMU recording on/off, OBD probe on/off, CAN listen-only on/off, CAN bus log on/off, Bluetooth ELM327 adapter on/off + name, air bag pressure limits and sensor calibration |
 | `/incl/rlevel_a.txt`, `rlevel_b.txt` | level reference (of the remote IMU) |
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
 | `/incl/link_a.txt`, `link_b.txt` | Bluetooth [pairing](#pairing): the phone's key, the sensors' addresses |
@@ -361,6 +370,7 @@ limits and EcoFlow account ID are local settings and cannot be changed from the 
 | `/incl/update.bin`, `update.txt` | a [firmware update](#firmware-update-from-the-phone) waiting for the next start-up; removed when it is installed |
 | `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
 | `/incl/can.txt` | CAN bus log (`can_listen = 1` and `can_log = 1`): every changed frame of the car's bus, `seconds ID len data`; renamed to `can.txt.old` above 64 MB |
+| `/incl/imu.bin` | IMU recording (`imu_log = 1`): the tilt filter's input, for `tools/replay`; a file above 32 MB becomes `imu.bin.old` at the next start |
 | `/incl/probe.txt` | OBD probe (`obd_probe = 1`, bench firmware, Toyota only): the gear / selector data blocks (21DA, 21E6, 21D9), each reply logged when it changes (also printed to serial), with speed / rpm / throttle / gear / selector |
 
 Records are written alternately to the `_a`/`_b` file with a sequence number and checksum, so a power
@@ -416,7 +426,7 @@ tools/preview/build.sh     # renders all screens to preview/*.png
 ```
 
 `tools/preview/check.sh` renders them into a temporary directory and compares the pixels with the
-checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, tilt and
+checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, the vehicle state, tilt, the IMU recording and
 controls, air pressure, trips and fuel, OBD replies, pairing, the EcoFlow frames, and the app's status, pairing
 and car log logic (Swift, macOS).
 

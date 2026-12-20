@@ -79,8 +79,12 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Track EcoFlow charge measurements by source and age. Test EMS loss with
   continuing PD packets, invalid fields, rapid reconnect, switching units and
   clock wraparound. Keep the same unit's advertised charge for up to two minutes.
-- [ ] Check sensor initialization, recover from repeated read failures and record
-  timing gaps. Add opt-in binary IMU replay before changing filter tuning.
+- [x] Check sensor initialization (the remote reads its settings back), recover from
+  repeated read failures and from a sensor asleep after a brown-out (set up again
+  within 100 ms, missed samples show as a gap in the numbering), and count timing
+  gaps on both ends (remote status, serial `i`). Opt-in binary IMU recording
+  (`imu_log`, `/incl/imu.bin`) and `tools/replay`, which runs the firmware's filter
+  over it. The host tests replay a recorded session to identical angles.
 - [x] Validate OBD response lengths and deadlines, reset stale values on rediscovery
   and isolate Toyota decoding (`obd_proto.cpp`). Host tests feed it frames: the
   4Runner's PID list and the recorded lever values, short, foreign and lost frames,

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include "board.h"
+#include "imu_health.h"
 #include "imu_link.h"
 #include "remote.h"
 #include "settings.h"
@@ -102,6 +103,43 @@ static void checkStream() {
   assert(!remote::take(s, 4).restarted);
 }
 
+// Remote IMU firmware: when it sets its sensor up again.
+static void checkHealth() {
+  ImuHealth h;
+  for (int i = 0; i < 1000; i++) assert(!h.onRead(true));
+  // scattered failures never add up
+  for (int i = 0; i < 1000; i++) assert(!h.onRead(i % IMU_HEALTH_LIMIT != 0));
+  assert(h.failed == 1000 / IMU_HEALTH_LIMIT && !h.reinits);
+  // a run of them does, once, and again only after as many more
+  for (int i = 1; i < IMU_HEALTH_LIMIT; i++) assert(!h.onRead(false));
+  assert(h.onRead(false) && h.reinits == 1);
+  for (int i = 1; i < IMU_HEALTH_LIMIT; i++) assert(!h.onRead(false));
+  assert(h.onRead(false) && h.reinits == 2);
+  assert(!h.onRead(true) && !h.onRead(false));
+  // a sensor back in sleep mode after a brown-out reads zeros; one awake always sees gravity
+  assert(imuAsleep(0, 0, 0) && !imuAsleep(0, 0, 8192) && !imuAsleep(1, 0, 0) && !imuAsleep(0, -1, 0));
+}
+
+// Packets that come late are counted, apart from the samples missing by their numbers.
+static void checkGaps() {
+  const remote::Stats before = remote::stats();
+  ImuSample s[4];
+  packet();
+  testMs += 40;
+  packet();
+  testMs += REMOTE_GAP_MS - 1;
+  packet();
+  remote::Stats st = remote::stats();
+  assert(st.gaps == before.gaps && st.maxGapMs >= REMOTE_GAP_MS - 1);
+  testMs += REMOTE_GAP_MS;
+  packet();
+  testMs += 250;
+  packet();
+  st = remote::stats();
+  assert(st.gaps == before.gaps + 2 && st.maxGapMs >= 250 && st.lost == before.lost);
+  remote::take(s, 4);
+}
+
 static void checkCalibration() {
   using namespace tilt;
   const ImuSample flat{0, 0, 1, 0, 0, 0}, slope{0, 0.5f, 0.8660254f, 0, 0, 0};
@@ -173,6 +211,8 @@ static void checkCalibration() {
 int main() {
   checkControls();
   checkStream();
+  checkGaps();
+  checkHealth();
   checkCalibration();
   puts("sensor tests passed");
 }

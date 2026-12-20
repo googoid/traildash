@@ -8,12 +8,16 @@
 // 10 samples to TrailDash over BLE (~25 packets/s). All filtering, mounting and
 // "set level" happen on TrailDash, exactly as for its built-in IMU.
 //
+// A sensor that stops answering, or lost its settings in a brown-out, is set up again
+// (imu_health.h); the samples missed meanwhile show as a gap in the numbering.
+//
 // LED: fast blink = searching for TrailDash, short flash every 3 s = connected.
 // Serial (115200): status every 2 s.
 #include <Arduino.h>
 #include <Wire.h>
 #include <Preferences.h>
 #include <NimBLEDevice.h>
+#include "imu_health.h"
 #include "imu_link.h"
 
 #define PIN_SDA       22   // D4
@@ -50,35 +54,45 @@ static bool rd(uint8_t reg, uint8_t* buf, size_t n) {
   return true;
 }
 
-static bool mpuBegin() {
+// Finds the sensor and sets it up. False: not found, a write failed, or a setting didn't take
+// (the full-scale ranges decide what the numbers mean, so they are read back).
+static bool mpuBegin(bool verbose = true) {
   uint8_t id = 0;
   for (uint8_t a : {0x68, 0x69}) {
     mpuAddr = a;
-    if (rd(WHO_AM_I, &id, 1)) break;
+    if (rd(WHO_AM_I, &id, 1) && id != 0x00 && id != 0xFF) break;   // 00 / FF: a floating bus
     id = 0;
   }
   if (!id) return false;
-  Serial.printf("[imu] WHO_AM_I 0x%02x at 0x%02x (%s)\n", id, mpuAddr,
-                id == 0x68 ? "MPU-6050" : id == 0x70 ? "MPU-6500" : id == 0x71 ? "MPU-9250" : "compatible");
-  wr(PWR_MGMT_1, 0x80);              // reset
+  if (verbose)
+    Serial.printf("[imu] WHO_AM_I 0x%02x at 0x%02x (%s)\n", id, mpuAddr,
+                  id == 0x68 ? "MPU-6050" : id == 0x70 ? "MPU-6500" : id == 0x71 ? "MPU-9250" : "compatible");
+  wr(PWR_MGMT_1, 0x80);              // reset (the sensor may not acknowledge its own reset)
   delay(100);
-  wr(PWR_MGMT_1, 0x01);              // wake, clock from the X gyro PLL
+  bool ok = wr(PWR_MGMT_1, 0x01);    // wake, clock from the X gyro PLL
   delay(10);
-  wr(CONFIG, 0x04);                  // DLPF ~20 Hz (gyro; accel too on the 6050)
-  wr(SMPLRT_DIV, 1000 / SAMPLE_HZ - 1);
-  wr(GYRO_CONFIG, 0x00);             // ±250 deg/s, 131 LSB/(deg/s)
-  wr(ACCEL_CONFIG, 0x08);            // ±4 g, 8192 LSB/g
-  if (id != 0x68) wr(ACCEL_CONFIG2, 0x04);   // 6500 family: separate accel DLPF ~20 Hz
+  ok = wr(CONFIG, 0x04) && ok;       // DLPF ~20 Hz (gyro; accel too on the 6050)
+  ok = wr(SMPLRT_DIV, 1000 / SAMPLE_HZ - 1) && ok;
+  ok = wr(GYRO_CONFIG, 0x00) && ok;  // ±250 deg/s, 131 LSB/(deg/s)
+  ok = wr(ACCEL_CONFIG, 0x08) && ok; // ±4 g, 8192 LSB/g
+  if (id != 0x68) ok = wr(ACCEL_CONFIG2, 0x04) && ok;   // 6500 family: separate accel DLPF ~20 Hz
   delay(50);
-  return true;
+  uint8_t pwr = 0xFF, gyro = 0xFF, accel = 0xFF;
+  ok = rd(PWR_MGMT_1, &pwr, 1) && rd(GYRO_CONFIG, &gyro, 1) && rd(ACCEL_CONFIG, &accel, 1) && ok;
+  // awake (sleep bit 6 clear), and the two ranges (bits 4..3) as set
+  if (ok && ((pwr & 0x40) || (gyro & 0x18) != 0x00 || (accel & 0x18) != 0x08)) ok = false;
+  if (!ok) Serial.printf("[imu] set-up FAILED (power 0x%02x, gyro 0x%02x, accel 0x%02x)\n", pwr, gyro, accel);
+  return ok;
 }
 
 struct Raw { float ax, ay, az, gx, gy, gz; };   // g, deg/s
 
+// False: the read failed, or the sensor is asleep again (brown-out) and sent zeros.
 static bool mpuRead(Raw& r) {
   uint8_t b[14];
   if (!rd(ACCEL_XOUT_H, b, 14)) return false;
   auto v = [&](int i) { return (int16_t)(b[i] << 8 | b[i + 1]); };
+  if (imuAsleep(v(0), v(2), v(4))) return false;
   r.ax = v(0) / 8192.f;  r.ay = v(2) / 8192.f;  r.az = v(4) / 8192.f;   // b[6..7] = temperature
   r.gx = v(8) / 131.f;   r.gy = v(10) / 131.f;  r.gz = v(12) / 131.f;
   return true;
@@ -164,7 +178,9 @@ static bool connect() {
 }
 
 // ------------------------------------------------------------------ sampling task
-static uint32_t sentPackets = 0, failedPackets = 0, readErrors = 0;   // written by the sampling task only
+static uint32_t sentPackets = 0, failedPackets = 0;   // written by the sampling task only
+static ImuHealth health;                              // likewise
+static uint32_t lateTicks = 0, longestTickUs = 0;     // likewise: samples taken late, the longest interval
 static volatile float lastA[3];
 
 static int16_t q(float v, float scale) { return (int16_t)constrain(lroundf(v * scale), -32768L, 32767L); }
@@ -173,11 +189,40 @@ static void sampleTask(void*) {
   uint8_t pkt[IMU_LINK_HDR + IMU_LINK_MAX_SAMPLES * IMU_LINK_SAMPLE];
   uint16_t seq = 0;      // number of the next sample
   int n = 0;             // samples in pkt
+  // What is collected goes out; a packet's samples are consecutive, so it also goes before a gap.
+  auto send = [&] {
+    if (!n) return;
+    pkt[1] = n;
+    NimBLERemoteCharacteristic* c = chr;
+    if (c) {
+      if (c->writeValue(pkt, IMU_LINK_HDR + n * IMU_LINK_SAMPLE, false)) sentPackets++;
+      else failedPackets++;   // radio busy: these samples are lost, the receiver sees the seq gap
+    }
+    n = 0;
+  };
   TickType_t wake = xTaskGetTickCount();
+  uint32_t lastUs = micros();
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(1000 / SAMPLE_HZ));
+    const uint32_t nowUs = micros(), tookUs = nowUs - lastUs;
+    lastUs = nowUs;
+    if (tookUs > 2 * (1000000 / SAMPLE_HZ)) lateTicks++;
+    if (tookUs > longestTickUs) longestTickUs = tookUs;
     Raw r;
-    if (!mpuRead(r)) { readErrors++; continue; }
+    const bool good = mpuRead(r);
+    if (health.onRead(good)) {   // many bad reads in a row: start the bus and the sensor again
+      Wire.end();
+      Wire.begin(PIN_SDA, PIN_SCL, 400000);
+      const bool back = mpuBegin(false);
+      Serial.printf("[imu] sensor stopped answering - set up again: %s\n", back ? "ok" : "FAILED");
+      wake = xTaskGetTickCount();   // the set-up took ~160 ms: no burst of catch-up reads
+      lastUs = micros();
+    }
+    if (!good) {   // this sample is missing: its number is skipped, so TrailDash counts it as lost
+      send();
+      seq++;
+      continue;
+    }
     lastA[0] = r.ax; lastA[1] = r.ay; lastA[2] = r.az;
 
     if (n == 0) {
@@ -192,15 +237,7 @@ static void sampleTask(void*) {
     uint8_t* p = pkt + IMU_LINK_HDR + n * IMU_LINK_SAMPLE;
     for (int i = 0; i < 6; i++) { p[2 * i] = v[i] & 0xFF; p[2 * i + 1] = (uint16_t)v[i] >> 8; }
     seq++;
-    if (++n < batch) continue;
-
-    pkt[1] = n;
-    NimBLERemoteCharacteristic* c = chr;
-    if (c) {
-      if (c->writeValue(pkt, IMU_LINK_HDR + n * IMU_LINK_SAMPLE, false)) sentPackets++;
-      else failedPackets++;   // radio busy: these samples are lost, the receiver sees the seq gap
-    }
-    n = 0;
+    if (++n >= batch) send();
   }
 }
 
@@ -254,8 +291,10 @@ void loop() {
 
   if (now - lastStatus >= 2000) {
     lastStatus = now;
-    Serial.printf("[status] %s  packets %lu sent, %lu failed  read errors %lu  acc %+.2f %+.2f %+.2f g\n",
+    Serial.printf("[status] %s  packets %lu sent, %lu failed  read errors %lu, set up again %lu x  "
+                  "late samples %lu, longest interval %lu us  acc %+.2f %+.2f %+.2f g\n",
                   chr ? "connected" : "searching", (unsigned long)sentPackets, (unsigned long)failedPackets,
-                  (unsigned long)readErrors, lastA[0], lastA[1], lastA[2]);
+                  (unsigned long)health.failed, (unsigned long)health.reinits, (unsigned long)lateTicks,
+                  (unsigned long)longestTickUs, lastA[0], lastA[1], lastA[2]);
   }
 }
