@@ -92,6 +92,9 @@ its tests and the updated checklist. Explain why the change is needed.
   `obd.txt`). The log buffers are rings read outside the critical section.
 - [ ] Replay a raw `probe.txt` / `can.txt` capture from the car through the OBD
   tests (none is in the repository; the tests use the values written down from it).
+  Ready for it: `tools/replay/can_replay.cpp` runs the firmware's decoding over a
+  `can.txt`, tested on a hand-made sample; `TRAILDASH_CAN_CAPTURE=<file>
+  tools/test/run.sh` replays a real one. Still needed: the capture from the card.
 - [ ] Handle failed task, display and buffer initialization. Record DMA headroom,
   task stack margins, queue overflow and SD latency under simultaneous load.
 

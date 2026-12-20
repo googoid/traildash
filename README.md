@@ -300,6 +300,9 @@ cd remote && pio run -t upload
   `tools/replay/build.sh` builds a PC tool that runs the firmware's own filter over it:
   `.pio/test/imu_replay imu.bin > angles.csv`. Change `TILT_*` in `src/config.h`, build again and
   compare. Format: `src/imu_log.h`.
+- The same script builds `can_replay`, which runs the firmware's decoding of the car's own frames
+  over a bus capture: `.pio/test/can_replay can.txt > values.csv` (speed, rpm, lever, gear, and
+  a summary with the distance).
 
 ## Air bag pressure (`air/`)
 

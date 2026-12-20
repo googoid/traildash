@@ -34,6 +34,20 @@ c++ -std=c++17 -O2 -Wall -Isrc tools/test/vehicle_test.cpp -o .pio/test/vehicle_
 .pio/test/vehicle_test
 c++ -std=c++17 -O2 -Wall -Isrc src/obd_proto.cpp tools/test/obd_test.cpp -o .pio/test/obd_test
 .pio/test/obd_test
+# Bus capture replay (tools/replay/can_replay.cpp): the sample gives the values written beside it,
+# and lines that are no frames fail it. A real capture from the car is replayed too when given:
+#   TRAILDASH_CAN_CAPTURE=/path/to/can.txt tools/test/run.sh
+tools/replay/build.sh >/dev/null
+.pio/test/can_replay tools/test/data/can_sample.txt 2>/dev/null | cmp - tools/test/data/can_sample.csv
+for bad in '1.0 3D0 9 00' '1.0 3D 1 00' '1.0 3D0 2 00' '1.0 3D0 1 0G' 'x 3D0 1 00' '1.0 3D0 1 00 11'; do
+  if printf '0.5 3D0 1 00\n%s\n' "$bad" | .pio/test/can_replay /dev/stdin >/dev/null 2>&1; then
+    echo "can_replay accepted: $bad" >&2; exit 1
+  fi
+done
+if [ -n "${TRAILDASH_CAN_CAPTURE:-}" ]; then
+  .pio/test/can_replay "$TRAILDASH_CAN_CAPTURE" >/dev/null
+fi
+echo "bus capture replay tests passed"
 c++ -std=c++17 -O2 -Wall -Isrc src/pairing.cpp tools/test/pairing_test.cpp -o .pio/test/pairing_test
 .pio/test/pairing_test
 c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -DTRAILDASH_SD_MOUNT='"."' \
