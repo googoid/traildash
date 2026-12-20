@@ -137,7 +137,7 @@ millivolts, and the millivolts of each sensor. Raw voltages only.
    Open the link valve and check that both readings settle within 2 psi of each other,
    then close it and check that they can differ.
 
-Steps 2-6 don't need the hardware. `PLAN.md` is not touched. Changes stay
+Steps 2-6 don't need the hardware. Changes stay
 uncommitted until you ask for a commit.
 
 ## Checks

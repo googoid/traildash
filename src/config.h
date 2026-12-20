@@ -117,7 +117,8 @@
 #define TILT_ACC_DELAY_MS    500     // how late that acceleration is (OBD reply + span); accel is delayed to match
 #define TILT_ACC_GAP_MS      1500    // no speed reading this long -> no correction
 // Set Level is refused unless the car stood still for its ~1 s window. First values, from the
-// MPU-6050's noise with room for an idling engine; not yet tuned against recordings (PLAN.md).
+// MPU-6050's noise with room for an idling engine; not yet tuned against recordings
+// (`imu_log = 1` records them, tools/replay plays them back).
 #define TILT_LEVEL_G_TOL     0.10f   // average |a| this far from 1 g: not just gravity
 #define TILT_LEVEL_RMS_G     0.03f   // spread of the accelerometer samples
 #define TILT_LEVEL_GYRO_DPS  2.0f    // spread of the gyro samples

@@ -1,6 +1,6 @@
 # A few lines in can.txt's format, made from frames written down from the car (the 2005 4Runner,
-# see notes/4runner-can-broadcast.md), to test the replay tool. Not a capture: PLAN.md still asks
-# for a real one.
+# see notes/4runner-can-broadcast.md), to test the replay tool. Not a capture: parts of a real one
+# are in can_drive.txt.
 # 0.512 power-up / listen start: seconds ID len data
 0.520 2C4 8 03 89 00 12 00 80 22 0E
 0.521 3D0 8 00 00 00 00 00 00 00 00
