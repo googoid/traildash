@@ -111,6 +111,13 @@
 #define TILT_ACC_SMOOTH_S    0.15f   // smoothing of that acceleration
 #define TILT_ACC_DELAY_MS    500     // how late that acceleration is (OBD reply + span); accel is delayed to match
 #define TILT_ACC_GAP_MS      1500    // no speed reading this long -> no correction
+// Set Level is refused unless the car stood still for its ~1 s window. First values, from the
+// MPU-6050's noise with room for an idling engine; not yet tuned against recordings (PLAN.md).
+#define TILT_LEVEL_G_TOL     0.10f   // average |a| this far from 1 g: not just gravity
+#define TILT_LEVEL_RMS_G     0.03f   // spread of the accelerometer samples
+#define TILT_LEVEL_GYRO_DPS  2.0f    // spread of the gyro samples
+#define TILT_LEVEL_DRIFT_DEG 0.5f    // gravity direction, first half of the window against the second
+#define TILT_LEVEL_MAX_MPS   0.5f    // the car's speed, while a speed source is live
 #define DISPLAY_HYST_DEG     0.3f    // whole-degree readout changes only this far past the .5 boundary
 
 // ---------------- board pins (do not change) ----------------

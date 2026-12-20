@@ -119,7 +119,9 @@ class CfgCb : public NimBLECharacteristicCallbacks {
     const char* result = level == tilt::LevelState::Running ? "running"
                        : level == tilt::LevelState::Applied ? "applied"
                        : level == tilt::LevelState::Interrupted ? "interrupted"
-                       : level == tilt::LevelState::TimedOut ? "timeout" : "idle";
+                       : level == tilt::LevelState::TimedOut ? "timeout"
+                       : level == tilt::LevelState::Moving ? "moving"
+                       : level == tilt::LevelState::BadAxis ? "bad_axis" : "idle";
     portENTER_CRITICAL(&mux);
     const double odo = odoKm;
     portEXIT_CRITICAL(&mux);

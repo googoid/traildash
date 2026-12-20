@@ -89,7 +89,10 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 Mount the display wherever you like; the angles come from the remote IMU (below). Mount that
 rigidly, then **set level once** on flat ground with it connected. If sensor data stops
 during leveling or the measurement times out, the previous reference stays in use.
-Wait for live angles and start Set Level again on flat ground.
+Wait for live angles and start Set Level again on flat ground. The same holds when the
+car moves during the measurement (**LEVEL: KEEP STILL**) and when the configured forward
+axis of the sensor points up or down (**CHECK FORWARD AXIS**: choose another one in the
+app or with `remote_forward`).
 
 ## Pairing
 

@@ -246,7 +246,9 @@ static void sensorTask(void*) {
         resetPeaks();
         showToast("LEVEL SET");
       } else {
-        showToast(level == tilt::LevelState::TimedOut ? "LEVEL TIMEOUT" : "LEVEL CANCELED");
+        showToast(level == tilt::LevelState::TimedOut ? "LEVEL TIMEOUT"
+                  : level == tilt::LevelState::Moving ? "LEVEL: KEEP STILL"
+                  : level == tilt::LevelState::BadAxis ? "CHECK FORWARD AXIS" : "LEVEL CANCELED");
       }
     }
     bool ok = live && !tilt::seeding();

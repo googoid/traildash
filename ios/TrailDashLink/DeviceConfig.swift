@@ -101,12 +101,14 @@ struct LevelAttempt {
     private var sawRunning = false
 
     enum Failure: LocalizedError {
-        case interrupted, timeout, unconfirmed
+        case interrupted, timeout, unconfirmed, moving, badAxis
         var errorDescription: String? {
             switch self {
             case .interrupted: "Leveling stopped. Check the sensor and try again on level ground."
             case .timeout: "Leveling timed out. Check the display before trying again."
             case .unconfirmed: "Couldn't confirm the new level. Check the display."
+            case .moving: "The car moved while leveling. Keep it still on level ground and try again."
+            case .badAxis: "The sensor's forward axis points up or down. Choose another Forward Axis under Remote Sensor, then set level again."
             }
         }
     }
@@ -115,6 +117,8 @@ struct LevelAttempt {
     mutating func finished(_ status: DeviceConfig?, expired: Bool) throws -> Bool {
         if expired || status?.levelResult == "timeout" { throw Failure.timeout }
         guard let status else { throw Failure.unconfirmed }
+        if status.levelResult == "moving" { throw Failure.moving }
+        if status.levelResult == "bad_axis" { throw Failure.badAxis }
         guard status.sensorLive, status.levelResult != "interrupted" else { throw Failure.interrupted }
         if status.leveling {
             sawRunning = true

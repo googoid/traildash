@@ -34,8 +34,10 @@ bool seeding();
 void setSpeed(float mps, uint32_t ms, uint8_t source);
 Attitude attitude();
 
-enum class LevelState : uint8_t { Idle, Running, Applied, Interrupted, TimedOut };
-void startLevelCalibration();          // averages ~1 s of accel, then queues the save
+// Moving: the car didn't stand still for the window. BadAxis: remote_forward names an axis
+// that points up or down. Both keep the previous mount, like Interrupted and TimedOut.
+enum class LevelState : uint8_t { Idle, Running, Applied, Interrupted, TimedOut, Moving, BadAxis };
+void startLevelCalibration();          // averages ~1 s of accel, checks it, then queues the save
 LevelState levelState();
 bool isLevelCalibrated();               // a level reference is stored
 bool hasUnsavedLevel();                 // new reference waiting to be written to flash

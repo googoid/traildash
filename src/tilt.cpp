@@ -81,8 +81,14 @@ static Attitude att = {0, 0, 0, false};
 static LevelState calibration = LevelState::Idle;
 static uint32_t calStartMs = 0;
 static constexpr uint32_t LEVEL_TIMEOUT_MS = 5000;  // normally 250 samples in 1 s
+static constexpr int LEVEL_N = 250;
 static int calN = 0;
 static V3 calSum = {0, 0, 0};
+// The car must stand still for the whole window: the samples' spread and the change between
+// the two halves are checked before the mount is replaced.
+static V3 calHalf = {0, 0, 0}, calGyro = {0, 0, 0};
+static float calSq = 0, calGyroSq = 0;
+static float lastSpeed = 0;              // m/s, the newest reading (valid while spdAge is short)
 
 // The sensor axis that points (roughly) forward, from cfg.remoteForward ("+x".."-z").
 static V3 forwardAxis() {
@@ -92,16 +98,37 @@ static V3 forwardAxis() {
   return c == 'y' ? v3(0, sg, 0) : c == 'z' ? v3(0, 0, sg) : v3(sg, 0, 0);
 }
 
+// The configured forward axis must be closer to horizontal than to vertical (0.75 = 41 deg from up).
+static bool forwardAxisUsable(V3 up) { return fabsf(dot(forwardAxis(), norm(up))) <= 0.75f; }
+
 // "Set level" measures up; forward is the configured axis, made horizontal.
 static void buildMount(V3 up) {
   mU = norm(up);
   V3 hint = forwardAxis();
-  if (fabsf(dot(hint, mU)) > 0.75f) {   // configured axis points (nearly) up: take any horizontal one
+  if (!forwardAxisUsable(up)) {   // only before the first Set Level, which refuses such an axis
     Serial.println("[tilt] remote_forward axis is vertical - check config.txt; forward is a guess");
     hint = fabsf(mU.x) < 0.75f ? v3(1, 0, 0) : v3(0, 1, 0);
   }
   mF = norm(sub(hint, scale(mU, dot(hint, mU))));
   mL = cross(mU, mF);
+}
+
+// Decides whether the averaged window may replace the mount.
+static LevelState checkLevelWindow() {
+  const float n = (float)calN;
+  const V3 mean = scale(calSum, 1.f / n), gyro = scale(calGyro, 1.f / n);
+  const float rms = sqrtf(fmaxf(0.f, calSq / n - dot(mean, mean)));
+  const float gyroRms = sqrtf(fmaxf(0.f, calGyroSq / n - dot(gyro, gyro)));
+  const V3 first = scale(calHalf, 2.f / n), second = scale(sub(calSum, calHalf), 2.f / n);
+  const float drift = angleDeg(first, second);
+  const bool driving = spdAge < TILT_ACC_GAP_MS * 1e-3f && lastSpeed > TILT_LEVEL_MAX_MPS;
+  Serial.printf("[tilt] level window: |g| %.3f, spread %.4f g, gyro %.2f dps, drift %.2f deg%s\n",
+                len(mean), rms, gyroRms, drift, driving ? ", driving" : "");
+  if (driving || fabsf(len(mean) - 1.f) > TILT_LEVEL_G_TOL || rms > TILT_LEVEL_RMS_G ||
+      gyroRms > TILT_LEVEL_GYRO_DPS || drift > TILT_LEVEL_DRIFT_DEG)
+    return LevelState::Moving;
+  if (!forwardAxisUsable(mean)) return LevelState::BadAxis;
+  return LevelState::Applied;
 }
 
 // Flash must not be touched while the RGB display runs (its interrupt reads
@@ -168,6 +195,7 @@ void setSpeed(float mps, uint32_t ms, uint8_t source) {
   spdI = (spdI + 1) % SPD_N;
   if (spdCount < SPD_N) spdCount++;
   spdAge = 0;
+  lastSpeed = mps;
   // difference to the newest reading at least TILT_ACC_SPAN_MS old (quantised speed needs a span)
   for (int k = 1; k < spdCount; k++) {
     int j = (spdI + SPD_N - 1 - k) % SPD_N;
@@ -230,11 +258,18 @@ void update(const ImuSample& s, float dt) {
   if (calibration == LevelState::Running && millis() - calStartMs >= LEVEL_TIMEOUT_MS)
     calibration = LevelState::TimedOut;
   if (calibration == LevelState::Running) {
+    const V3 w = {s.gx, s.gy, s.gz};
     calSum = add(calSum, aS);
-    if (++calN >= 250) {
-      buildMount(scale(calSum, 1.f / calN));
-      saveMount();
-      calibration = LevelState::Applied;
+    calSq += dot(aS, aS);
+    calGyro = add(calGyro, w);
+    calGyroSq += dot(w, w);
+    if (++calN == LEVEL_N / 2) calHalf = calSum;
+    if (calN >= LEVEL_N) {
+      calibration = checkLevelWindow();   // anything but Applied keeps the previous mount
+      if (calibration == LevelState::Applied) {
+        buildMount(scale(calSum, 1.f / calN));
+        saveMount();
+      }
     }
   }
 
@@ -282,7 +317,8 @@ void update(const ImuSample& s, float dt) {
 Attitude attitude() { return att; }
 
 void startLevelCalibration() {
-  calSum = {0, 0, 0};
+  calSum = calHalf = calGyro = {0, 0, 0};
+  calSq = calGyroSq = 0;
   calN = 0;
   calStartMs = millis();
   calibration = LevelState::Running;

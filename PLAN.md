@@ -18,8 +18,12 @@ its tests and the updated checklist. Explain why the change is needed.
   never become a tap, swipe, trip reset or calibration. Muting during a chirp must
   turn off the buzzer on the next control tick.
 - [x] Clarify the calibration gesture and default CAN behavior in the quick start.
-- [ ] Validate the configured forward axis and stationary sample window before
-  replacing a mount. Tune motion limits against recorded stationary and moving data.
+- [x] Validate the configured forward axis and stationary sample window before
+  replacing a mount: Set Level is refused (previous mount kept, reason on the display
+  and in the app) when the samples spread, the gravity direction drifts, the car has
+  speed, or `remote_forward` points up or down.
+- [ ] Tune the Set Level motion limits (`TILT_LEVEL_*`) against recorded stationary
+  and moving data; they are first values. Needs the IMU recording of section 3.
 
 ## 2. Constrain device changes and protect stored data
 

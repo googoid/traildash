@@ -135,6 +135,39 @@ static void checkCalibration() {
   startLevelCalibration();
   feed(flat, 250);
   assert(levelState() == LevelState::Applied && hasUnsavedLevel());
+  assert(takePendingLevel(previous));
+
+  // The window must be still: each of these keeps the mount that was just stored.
+  auto refused = [&](LevelState why) {
+    assert(levelState() == why && !hasUnsavedLevel());
+    assert(getMount(current) && !memcmp(previous, current, sizeof current));
+  };
+  auto window = [&](auto&& sample) {
+    startLevelCalibration();
+    for (int i = 0; i < 250; ++i) { testMs += 4; update(sample(i), 0.004f); }
+  };
+  window([&](int i) { return i < 125 ? flat : slope; });            // tipped half way through
+  refused(LevelState::Moving);
+  window([&](int i) { ImuSample s = flat; s.ax = i & 1 ? 0.05f : -0.05f; return s; });   // shaking
+  refused(LevelState::Moving);
+  window([&](int i) { ImuSample s = flat; s.gy = i & 1 ? 4.f : -4.f; return s; });       // rocking
+  refused(LevelState::Moving);
+  window([&](int) { return ImuSample{0.5f, 0, 1, 0, 0, 0}; });      // braking hard: more than 1 g
+  refused(LevelState::Moving);
+  setSpeed(3.f, testMs, 0);                                         // rolling at walking pace
+  window([&](int) { return flat; });
+  refused(LevelState::Moving);
+  setSpeed(0.f, testMs, 0);
+  // Sensor noise, a steady gyro offset and a slope are fine.
+  window([&](int i) { ImuSample s = slope; s.ax = i & 1 ? 0.004f : -0.004f; s.gx = 1.5f; return s; });
+  assert(levelState() == LevelState::Applied && takePendingLevel(previous));
+  // remote_forward names the axis that points up: no forward direction can be derived.
+  snprintf(cfg.remoteForward, sizeof cfg.remoteForward, "-z");
+  window([&](int) { return flat; });
+  refused(LevelState::BadAxis);
+  snprintf(cfg.remoteForward, sizeof cfg.remoteForward, "+x");
+  window([&](int) { return flat; });
+  assert(levelState() == LevelState::Applied && hasUnsavedLevel());
 }
 
 int main() {

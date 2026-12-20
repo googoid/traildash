@@ -34,6 +34,14 @@ struct LevelTest {
         try expectFailure(nil)
         try expectFailure(status(false, "interrupted"))
         try expectFailure(status(false, "timeout"))
+        for (result, expected) in [("moving", LevelAttempt.Failure.moving), ("bad_axis", .badAxis)] {
+            var attempt = LevelAttempt()
+            _ = try attempt.finished(statusRunning, expired: false)
+            do {
+                _ = try attempt.finished(status(false, result), expired: false)
+                fatalError("Expected a refused calibration")
+            } catch let failure as LevelAttempt.Failure { precondition(failure == expected) }
+        }
         try expectFailure(status(true, "running", sensor: false))
         try expectFailure(status(false, "applied"), expired: true)
         try expectFailure(status(false, "applied"), started: false)
