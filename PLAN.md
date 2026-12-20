@@ -122,8 +122,11 @@ its tests and the updated checklist. Explain why the change is needed.
   app keeps its km when a device that was further says 0. The cached reading
   belongs to one device and is not shown for another, or after Forget Device.
   Host tests cover the notifier, reconnects, a second device and the poll rule.
-- [ ] Preserve reminders after fetch errors and record notification success only
-  after scheduling succeeds. Verify denied permissions and synchronized edits.
+- [x] Preserve reminders after fetch errors (a failed fetch changes nothing;
+  requests are replaced in place, only those nothing asks for are removed) and
+  record a km reminder as sent only after the system took it, never while
+  notifications are denied. Host tests cover the plan, what is removed, denied
+  permission, and an item done or already notified on another device.
 - [ ] Exercise disabled Bluetooth restoration, failed discovery and missing callbacks.
   Ensure old connections cannot complete actions on a new device.
 

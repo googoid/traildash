@@ -95,6 +95,10 @@ extension ServiceItem {
 /// Notifications for service items: by date they are scheduled ahead (heads-up two weeks before,
 /// and on the day); by km they are sent when a new TrailDash odometer reading comes within
 /// 500 km of the due km — also while the app runs in the background on a drive.
+///
+/// Nothing here gives a reminder up on a failure: a fetch that fails leaves what is scheduled, a
+/// request replaces the one before it only when it is accepted, and a km reminder counts as
+/// sent only once the system took it (so one refused while notifications were off comes later).
 enum ServiceReminders {
     private static let prefix = "service."
 
@@ -102,44 +106,89 @@ enum ServiceReminders {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    /// Replace all scheduled date reminders with ones for `items`.
-    static func reschedule(_ items: [ServiceItem], now: Date = .now) {
-        struct Pending { let id: String; let title: String; let body: String; let at: Date }
-        var pending: [Pending] = []
-        let cal = Calendar.current
+    // MARK: what should happen (no system calls: tools/test/carlog_test.swift)
+
+    /// A date reminder to have scheduled.
+    struct Planned: Equatable {
+        let id: String
+        let title: String
+        let body: String
+        let at: Date
+    }
+
+    /// The date reminders `items` should have from `now` on: two weeks ahead and on the day, at
+    /// 10:00 (not in the middle of the night). None for what is past, or has no due date.
+    static func plan(_ items: [ServiceItem], now: Date = .now, calendar cal: Calendar = .current) -> [Planned] {
+        var planned: [Planned] = []
         for item in items {
             guard let due = item.dueDate, !item.reminderID.isEmpty else { continue }
             let name = item.name.isEmpty ? "Service" : item.name
-            // 10:00 on the day: not in the middle of the night
             let onDay = cal.date(bySettingHour: 10, minute: 0, second: 0, of: due) ?? due
             let ahead = cal.date(byAdding: .day, value: -ServiceDue.soonDays, to: onDay) ?? onDay
             if ahead > now {
-                pending.append(Pending(id: prefix + item.reminderID + ".soon", title: "\(name) due in 2 weeks",
+                planned.append(Planned(id: prefix + item.reminderID + ".soon", title: "\(name) due in 2 weeks",
                                        body: dueBody(item), at: ahead))
             }
             if onDay > now {
-                pending.append(Pending(id: prefix + item.reminderID + ".day", title: "\(name) due today",
+                planned.append(Planned(id: prefix + item.reminderID + ".day", title: "\(name) due today",
                                        body: dueBody(item), at: onDay))
             }
         }
+        return planned
+    }
+
+    /// Of the requests the system holds, the ones to take away: ours that nothing asks for any
+    /// more (the item was deleted, done, or changed on another device). The others are replaced
+    /// in place by adding a request with the same identifier.
+    static func stale(pending: [String], planned: [Planned]) -> [String] {
+        let wanted = Set(planned.map(\.id))
+        return pending.filter { $0.hasPrefix(prefix) && !wanted.contains($0) }
+    }
+
+    /// Whether an odometer reading calls for an item's km reminder: within reach of its due km,
+    /// and not sent for that due km yet (on any device: the mark syncs with the item).
+    static func kmReminderDue(dueKm: Double?, notifiedDueKm: Double?, km: Double) -> Bool {
+        guard let due = dueKm, notifiedDueKm != due else { return false }
+        return km >= due - ServiceDue.soonKm
+    }
+
+    /// Whether the system would show a notification now. If not, nothing is sent or marked.
+    static func canDeliver(_ status: UNAuthorizationStatus) -> Bool {
+        switch status {
+        case .authorized, .provisional, .ephemeral: true
+        default: false   // denied, or not asked yet
+        }
+    }
+
+    // MARK: doing it
+
+    /// Bring the scheduled date reminders in line with `items`.
+    static func reschedule(_ items: [ServiceItem], now: Date = .now) {
+        let planned = plan(items, now: now)
+        let cal = Calendar.current
         let center = UNUserNotificationCenter.current()
         center.getPendingNotificationRequests { requests in
-            center.removePendingNotificationRequests(withIdentifiers: requests.map(\.identifier).filter { $0.hasPrefix(prefix) })
-            for p in pending {
+            center.removePendingNotificationRequests(withIdentifiers: stale(pending: requests.map(\.identifier), planned: planned))
+            for p in planned {
                 let content = UNMutableNotificationContent()
                 content.title = p.title
                 content.body = p.body
                 content.sound = .default
                 let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: p.at)
+                // the same identifier replaces the request there is, and only if this one is taken
                 center.add(UNNotificationRequest(identifier: p.id, content: content,
-                                                 trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+                                                 trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false))) { error in
+                    if let error { print("[service] reminder \(p.id) not scheduled: \(error.localizedDescription)") }
+                }
             }
         }
     }
 
     @MainActor
     static func rescheduleAll(in context: ModelContext) {
-        reschedule((try? context.fetch(FetchDescriptor<ServiceItem>())) ?? [])
+        // a fetch that fails says nothing about the items: what is scheduled stays
+        guard let items = try? context.fetch(FetchDescriptor<ServiceItem>()) else { return }
+        reschedule(items)
     }
 
     /// After the user set an item's interval or last-done: if it's already within reach of its
@@ -152,25 +201,44 @@ enum ServiceReminders {
         }
     }
 
+    /// Reminders handed to the system and not answered yet: readings come every few seconds.
+    @MainActor private static var sending = Set<String>()
+
     /// A new odometer reading: send a notification for every item that just came within reach
     /// of its due km (once per due km).
     @MainActor
     static func checkKm(_ km: Double, in context: ModelContext) {
         guard let items = try? context.fetch(FetchDescriptor<ServiceItem>()) else { return }
-        var changed = false
-        for item in items {
-            guard let due = item.dueKm, item.notifiedDueKm != due, km >= due - ServiceDue.soonKm else { continue }
-            item.notifiedDueKm = due
-            changed = true
-            let name = item.name.isEmpty ? "Service" : item.name
-            let content = UNMutableNotificationContent()
-            content.title = km >= due ? "\(name) is overdue" : "\(name) due in \(Fmt.km(due - km))"
-            content.body = dueBody(item)
-            content.sound = .default
-            UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: prefix + item.reminderID + ".km", content: content, trigger: nil))
+        let due = items.filter {
+            kmReminderDue(dueKm: $0.dueKm, notifiedDueKm: $0.notifiedDueKm, km: km) && !sending.contains($0.reminderID)
         }
-        if changed { try? context.save() }
+        guard !due.isEmpty else { return }
+        let ids = due.map(\.persistentModelID)
+        let center = UNUserNotificationCenter.current()
+        Task { @MainActor in
+            // Not allowed (or not asked yet): nothing is marked, so the reminder comes with the
+            // first reading after notifications are turned on.
+            guard canDeliver(await center.notificationSettings().authorizationStatus) else { return }
+            for id in ids {
+                guard let item = context.model(for: id) as? ServiceItem, let dueKm = item.dueKm,
+                      kmReminderDue(dueKm: dueKm, notifiedDueKm: item.notifiedDueKm, km: km),
+                      !sending.contains(item.reminderID) else { continue }
+                let reminderID = item.reminderID
+                let name = item.name.isEmpty ? "Service" : item.name
+                let content = UNMutableNotificationContent()
+                content.title = km >= dueKm ? "\(name) is overdue" : "\(name) due in \(Fmt.km(dueKm - km))"
+                content.body = dueBody(item)
+                content.sound = .default
+                sending.insert(reminderID)
+                let sent = (try? await center.add(UNNotificationRequest(identifier: prefix + reminderID + ".km",
+                                                                        content: content, trigger: nil))) != nil
+                sending.remove(reminderID)
+                // sent: only now does it count (the mark syncs to the other devices)
+                guard sent, let item = context.model(for: id) as? ServiceItem, item.dueKm == dueKm else { continue }
+                item.notifiedDueKm = dueKm
+                try? context.save()
+            }
+        }
     }
 
     private static func dueBody(_ item: ServiceItem) -> String {

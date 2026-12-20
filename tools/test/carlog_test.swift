@@ -192,6 +192,46 @@ struct CarLogTest {
         precondition(item.dueKm == 105000 && item.dueDate != nil)
         precondition(item.due(atKm: 104600, now: day(2026, 1, 1)).status == .soon)
         precondition(ServiceItem(name: "New").dueKm == nil && ServiceItem(name: "New").due(atKm: 1).status == .unknown)
+
+        // ---- reminders: what should be scheduled (item: due 1 June 2026, or at 105 000 km)
+        typealias R = ServiceReminders
+        let cal = Calendar.current
+        let far = R.plan([item], now: day(2026, 1, 1))
+        precondition(far.count == 2 && far[0].id == "service.\(item.reminderID).soon" && far[1].id == "service.\(item.reminderID).day")
+        precondition(far[0].at < far[1].at && cal.component(.hour, from: far[1].at) == 10 && cal.component(.minute, from: far[1].at) == 0)
+        precondition(cal.dateComponents([.day], from: far[0].at, to: far[1].at).day == ServiceDue.soonDays)
+        precondition(far[0].title == "Oil due in 2 weeks" && far[1].title == "Oil due today" && far[1].body.contains("105"))
+        let close = R.plan([item], now: far[0].at.addingTimeInterval(60))   // inside the two weeks: only the day itself
+        precondition(close.count == 1 && close[0].id.hasSuffix(".day"))
+        precondition(R.plan([item], now: far[1].at.addingTimeInterval(60)).isEmpty)   // past: nothing
+        let byKmOnly = ServiceItem(name: "Filters", intervalKm: 10000, lastDoneKm: 1000)
+        let unnamed = ServiceItem(name: "", intervalMonths: 6, lastDoneDate: day(2026, 1, 1))
+        precondition(R.plan([byKmOnly], now: day(2026, 1, 1)).isEmpty && R.plan([], now: day(2026, 1, 1)).isEmpty)
+        precondition(R.plan([unnamed], now: day(2026, 1, 2)).first?.title == "Service due in 2 weeks")
+        let two = R.plan([item, unnamed], now: day(2026, 1, 1))
+        precondition(two.count == 4 && Set(two.map(\.id)).count == 4)
+
+        // what is taken away: only ours that nothing asks for any more; the rest is replaced in place
+        let held = [far[0].id, far[1].id, "service.deleted-item.soon", "service.deleted-item.day", "another.app.thing"]
+        precondition(R.stale(pending: held, planned: far) == ["service.deleted-item.soon", "service.deleted-item.day"])
+        precondition(R.stale(pending: held, planned: close) == [far[0].id, "service.deleted-item.soon", "service.deleted-item.day"])
+        precondition(R.stale(pending: [], planned: far).isEmpty && R.stale(pending: ["another.app.thing"], planned: []).isEmpty)
+
+        // km reminders: within 500 km of the due km, once per due km
+        precondition(!R.kmReminderDue(dueKm: 105000, notifiedDueKm: nil, km: 104499))
+        precondition(R.kmReminderDue(dueKm: 105000, notifiedDueKm: nil, km: 104500))
+        precondition(R.kmReminderDue(dueKm: 105000, notifiedDueKm: nil, km: 106000))       // overdue
+        precondition(!R.kmReminderDue(dueKm: 105000, notifiedDueKm: 105000, km: 104900))   // sent (here or on another device)
+        precondition(!R.kmReminderDue(dueKm: nil, notifiedDueKm: nil, km: 1))
+        // done on another device: the due km moved on, the old mark no longer counts
+        precondition(!R.kmReminderDue(dueKm: 115000, notifiedDueKm: 105000, km: 105200))
+        precondition(R.kmReminderDue(dueKm: 115000, notifiedDueKm: 105000, km: 114600))
+        // a service done at km 0 has a due km like any other
+        precondition(ServiceItem(name: "First", intervalKm: 7500, lastDoneKm: 0).dueKm == 7500)
+
+        // nothing is sent, or marked as sent, unless the system would show it
+        precondition(R.canDeliver(.authorized) && R.canDeliver(.provisional))
+        precondition(!R.canDeliver(.denied) && !R.canDeliver(.notDetermined))
     }
 
     static func main() {
