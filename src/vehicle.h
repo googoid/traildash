@@ -29,6 +29,7 @@ struct Vehicle {
   int8_t menuPressed = -1;
   // speed: the car (OBD) or the phone's GPS
   uint8_t nav = NAV_NO_PHONE;
+  uint8_t gps = NAV_NO_PHONE;   // the phone's GPS by itself (the speed screen shows both sources)
   const char* obdNote = nullptr;
   float speedKmh = -1;   // <0 = no fresh data
   float courseDeg = -1;  // <0 = unknown

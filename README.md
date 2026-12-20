@@ -134,11 +134,16 @@ Then run it on the iPhone and allow Location and Bluetooth.
   screen), trip B with the average fuel use (menu on the engine screen), so B can run long-term.
 - With the CAN transceiver on the OBD port, speed comes from the car instead (status shows **OBD**);
   see `src/obd.cpp` and [OBD wiring](docs/obd-wiring.md).
-- The **speed screen** looks like a car cluster: a rev needle (OBD rpm; it rests on 0 without OBD,
-  red zone from `redline`), the current gear next to a lamp (green = speed source live, amber =
-  OBD not delivering yet, grey = no speed), the speed, trip A / max below it, then trip B
-  and the source (a long warning like CAN BUS ERROR takes that whole line).
-  The box shows **N** in P or N (the car doesn't tell them apart), **R** in reverse and the current
+- The **speed screen**, top to bottom: a speed band around the edge (0–200 km/h) with a notch at
+  the max speed; two status lines; the speed; the lever row; a box with trip A, trip B and the
+  average fuel use since trip B was reset.
+  The status lines are the two speed sources, each by itself. First the car's bus: **OBD** with a
+  green dot while the car's speed is shown, otherwise in amber why it isn't (OBD NO ANSWER, CAN BUS
+  ERROR, CAN LISTEN, ... see [Troubleshooting](#troubleshooting)). Then the phone: **GPS**,
+  **NO GPS FIX** or **NO PHONE**. The car's speed is used whenever it is there, so with it a
+  missing phone is shown in grey, not as a fault; without it the GPS speed is shown and a missing
+  phone or fix is amber.
+  The lever row shows **N** in P or N (the car doesn't tell them apart), **R** in reverse and the current
   gear (1–5) in D. A gear hold position lights orange as **D4**, **D3**, **D2** or **DL**. It comes from the engine ECU's Toyota data blocks, found by probing a 2005 4Runner:
   `21DA` byte A = gear, `21E6` byte A bit 0x10 = P/N (0x04 = brake pedal), `21D9` bytes C, D = lever
   (R `04 00`, D `00 04`, 4 `00 06`, 3 `00 01`, 2 `02 00`, L `03 00`).
@@ -394,13 +399,42 @@ The firmware reports the git revision it was built from (`3016e4e`, or `3016e4e-
 changes): in the first serial line after power-up, at each power-up in `/incl/obd.txt`, and at the
 bottom of the app's *TrailDash → Advanced* page.
 
+## Troubleshooting
+
+| What you see | What it means, what to do |
+|---|---|
+| Speed screen, first line amber: **OBD NO ANSWER** (engine screen: **IGNITION OFF?**) | Nothing answers on the bus: ignition off, or CAN-H / CAN-L not connected. |
+| **CAN BUS ERROR** | The controller went bus-off: CAN-H and CAN-L swapped, a bad connection, or a transceiver that can't drive the bus (use `can_listen = 1` with those). |
+| **CAN FAILED** | The CAN driver didn't start; see `/incl/obd.txt`. |
+| **CAN LISTEN** | Listen-only mode and the car doesn't send the speed frames the display knows (it is not a 4Runner of that generation): set `can_listen = 0` with a transceiver that transmits. |
+| **OBD NO SPEED** | The engine computer answers but gives no speed. |
+| No CAN at all, bench or car | The display is powered through the "UART" USB-C port, which cuts the header off: use the other port. The 120 Ω terminator is still on the transceiver board. |
+| Coolant, voltage, fuel use stay `--`, speed and rpm work | Listen-only mode (the default): they need requests, `can_listen = 0`. |
+| **NO PHONE** / **NO GPS FIX** in amber | No car speed either. Open the app once, allow Location *Always*; after swiping the app away see *Restart After Swipe-away*. |
+| **NO SENSOR** on the inclinometer | The remote IMU isn't connected (power, range, or not paired: [Pairing](#pairing)). The remote restarts its sensor by itself after 25 bad reads. |
+| **LEVEL: KEEP STILL** / **CHECK FORWARD AXIS** | Set Level was refused: the car moved, or the sensor's forward axis points up or down ([Use](#use)). The old reference stays. |
+| A red note that stays (**BLUETOOTH FAILED**, **SD CARD TASK FAILED**, ...) | That part didn't start; the rest runs. Restart from the menu; if it comes back, serial `m` shows how much memory is left. |
+| Three chirps at power-up, dark screen | The display could not be started. It restarts by itself if the sensors can't run either. |
+| Washed-out greys or ghost images | The panel lost its settings: RESTART in the menu. |
+| A setting changed in config.txt has no effect | Most apply at once; the CAN mode, `can_log`, `imu_log` and the ELM adapter need a restart. |
+
+Logs: `/incl/obd.txt` (serial `o`) has the bus status, start-up failures and memory margins; serial
+`n` prints the CAN counters, `m` the memory margins, `y` the start-up stages.
+
 ## How it works
 
 - `tilt.cpp` — complementary tilt filter. The gyro turns the reading instantly when the car really
   tilts; the heavily smoothed accelerometer keeps it true, so gyro errors fade instead of building up
-  (no trust gating, no integral term, no bias learning while driving). Median filter against spikes
-  and bump rejection. Accelerating/braking briefly shows as pitch — by design. `TILT_GYRO_CARRY 0`
+  (no trust gating, no integral term, no bias learning while driving). Before that: a median of 5
+  against spikes; the car's own forward acceleration, worked out from its speed (car or GPS), is
+  taken off the accelerometer, so accelerating and braking don't read as pitch — without a speed
+  source, or for the half second the speed lags, they briefly do; samples where the total
+  acceleration jumps (bumps) are skipped for up to 0.5 s. An error of more than 5–10° that
+  persists speeds the filter up, so a wrong angle can't stick. `TILT_GYRO_CARRY 0`
   in `config.h` switches to accelerometer-only angles. Readout is whole degrees with hysteresis.
+  Set Level averages a window and refuses it if the car wasn't still (`TILT_LEVEL_*`).
+  `imu_log = 1` records the raw samples to `/incl/imu.bin`; `tools/replay` runs them through the
+  same filter on a PC.
 - `ble.cpp` — NimBLE peripheral; the phone writes GPS packets to it. Initialised before the display
   (the BT stack touches NVS flash), no bonding, so nothing is written to flash afterwards.
   `pairing.cpp` decides which phone and sensors it listens to (see [Pairing](#pairing)).

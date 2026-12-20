@@ -12,6 +12,7 @@ Output Computer::step(const Input& in, Totals& t) {
   // the car's speed, corrected (speedometer / tyre size error, measured on the speed check screen)
   o.carKmh = in.obdKmh * (1.f + in.speedCorrPct * 0.01f);
   const float gpsKmh = in.gpsMs * 3.6f;
+  o.gps = gps ? NAV_LIVE : in.phone ? NAV_NO_FIX : NAV_NO_PHONE;
 
   if (in.obdSpeed) {
     // the car's own speed: no GPS jitter, works in tunnels

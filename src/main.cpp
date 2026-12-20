@@ -380,6 +380,7 @@ static void sensorTask(void*) {
         const trip::Output out = tripComputer.step(in, t);
         vs.setTotals(t);
         vs.nav = out.nav;
+        vs.gps = out.gps;
         vs.speedKmh = out.speedKmh;
         vs.obdKmh = out.obdKmh;
         vs.gpsKmh = out.gpsKmh;
@@ -634,6 +635,7 @@ static void renderTask(void*) {
     st.debug = sh.debug;
     st.testPattern = sh.testPattern;
     st.nav = v.nav;
+    st.gps = v.gps;
     st.obdNote = v.obdNote;
     st.speedKmh = v.speedKmh;
     st.maxKmh = v.maxKmh;

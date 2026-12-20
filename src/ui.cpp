@@ -263,7 +263,7 @@ static constexpr float SP_MAX = 200;                          // km/h full scale
 static constexpr float SP_R0 = 214, SP_R1 = 232;              // speed band, out near the edge
 static constexpr float SP_TICK = SP_R0 - 6;                   // outer end of the ticks
 static constexpr float SP_LABEL_GAP = 9;              // major tick end to label box
-static constexpr float SP_STATUS_Y = 132, SP_SPEED_Y = 250, SP_UNIT_Y = 276;
+static constexpr float SP_CAR_Y = 118, SP_GPS_Y = 138, SP_SPEED_Y = 250, SP_UNIT_Y = 276;   // status lines: car bus, GPS
 static constexpr float SP_SEL_Y = 324;
 static constexpr float SP_BOX_W = 270, SP_BOX_H = 54, SP_BOX_Y = 366;   // trip box
 static constexpr float SP_COL[3] = {CX - 87, CX + 3, CX + 92};           // trip A | trip B | B fuel
@@ -532,20 +532,26 @@ static void tripText(float x, float y, float km) {
   if (f[0]) gfx.text(font_small, f, x0 + ww + 1, y, DIM, -1);
 }
 
+// A dot and a short text, centred as one.
+static void statusLine(float y, const char* st, uint32_t dot, uint32_t text) {
+  const float tw = gfx.textWidth(font_tiny, st);
+  gfx.circle(CX - tw / 2 - 9, y - 5, 3.5f, Paint(dot));
+  gfx.text(font_tiny, st, CX + 5, y, text, 0);
+}
+
 // Speedometer: speed band + max mark, digital speed, selector / gear, trip box.
 static void renderSpeed(const UiState& s) {
   char b[48];
-  const bool live = s.nav == NAV_LIVE || s.nav == NAV_OBD;
 
-  // ---- source: dot + OBD / GPS, or why there is no speed ----
+  // ---- the two speed sources, each on its own line: the car's bus, then the phone's GPS.
+  // The car's speed is shown whenever it is there; a missing phone is only a fault without it.
   {
-    const char* st = s.nav == NAV_OBD ? "OBD" : s.nav == NAV_LIVE ? "GPS"
-                   : s.nav == NAV_NO_FIX ? "NO GPS FIX" : "NO PHONE";
-    if (s.obdNote && s.nav != NAV_OBD) st = s.obdNote;   // adapter found but no speed from it yet
-    const uint32_t c = live && !s.obdNote ? GREEN : AMBER;
-    const float tw = gfx.textWidth(font_tiny, st);
-    gfx.circle(CX - tw / 2 - 9, SP_STATUS_Y - 5, 3.5f, Paint(c));
-    gfx.text(font_tiny, st, CX + 5, SP_STATUS_Y, live && !s.obdNote ? DIM : c, 0);
+    const bool car = s.nav == NAV_OBD;
+    if (car) statusLine(SP_CAR_Y, "OBD", GREEN, DIM);
+    else statusLine(SP_CAR_Y, s.obdNote ? s.obdNote : "NO CAR SPEED", AMBER, AMBER);
+    constexpr uint32_t QUIET = 0x4E5D6B;   // there, or missing, but not what the speed depends on
+    if (s.gps == NAV_LIVE) statusLine(SP_GPS_Y, "GPS", GREEN, car ? QUIET : DIM);
+    else statusLine(SP_GPS_Y, s.gps == NAV_NO_FIX ? "NO GPS FIX" : "NO PHONE", car ? QUIET : AMBER, car ? QUIET : AMBER);
   }
 
   // ---- max speed: notch in the band (max >= speed, so it sits on the unlit part) ----
@@ -613,13 +619,6 @@ static const char* obdStateNote(uint8_t state) {
                                      "FINDING ADAPTER", "OBD CONNECTING"};
   constexpr int NOTES = sizeof note / sizeof note[0];
   return note[state < NOTES ? state : 0];
-}
-
-// A dot and a short text, centred as one.
-static void statusLine(float y, const char* st, uint32_t dot, uint32_t text) {
-  const float tw = gfx.textWidth(font_tiny, st);
-  gfx.circle(CX - tw / 2 - 9, y - 5, 3.5f, Paint(dot));
-  gfx.text(font_tiny, st, CX + 5, y, text, 0);
 }
 
 static void renderEngine(const UiState& s) {

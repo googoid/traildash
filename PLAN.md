@@ -149,8 +149,14 @@ its tests and the updated checklist. Explain why the change is needed.
   workflow itself has not run yet (it does on the first push). A stale
   `preview/splash.png` that no screen renders was removed, the preview check
   failed on it.
-- [ ] Update documentation for actual screen layouts, filter behavior, supported
+- [x] Update documentation for actual screen layouts, filter behavior, supported
   CAN modes and troubleshooting. Separate GPS source from CAN status on screen.
+  The speed screen has two status lines, the car's bus and the phone's GPS,
+  each with its own state; a missing phone is grey while the car's speed is
+  shown. README describes the speed screen as it is and the filter with the
+  forward-acceleration correction, and has a troubleshooting table;
+  `docs/obd-wiring.md` lists the CAN modes. Previews re-rendered; the new look
+  has not been seen on the panel.
 - [ ] After the reliability work, prioritize first-run guidance, configurable screens,
   brightness profiles, trip summaries and comparison of measured LPG fills with
   estimated consumption. Keep historical reference data out of the user's log.

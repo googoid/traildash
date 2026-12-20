@@ -32,8 +32,9 @@ struct UiState {
   bool  debug = false;
   bool  testPattern = false;            // display diagnostics (serial 'p')
   // GPS speed screen
-  uint8_t nav = NAV_NO_PHONE;           // NavState
-  const char* obdNote = nullptr;        // OBD adapter state while it isn't supplying speed (null = none)
+  uint8_t nav = NAV_NO_PHONE;           // NavState: where the shown speed comes from
+  uint8_t gps = NAV_NO_PHONE;           // the phone's GPS by itself: NAV_NO_PHONE, NAV_NO_FIX or NAV_LIVE
+  const char* obdNote = nullptr;        // why the car's bus isn't supplying the speed (null = it is)
   float speedKmh = -1;                  // <0 = no fresh data
   float courseDeg = -1;                 // 0..360, <0 = unknown
   float maxKmh = 0, tripKm = 0;         // trip A + max speed (car's speed only)

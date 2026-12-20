@@ -41,6 +41,7 @@ struct Totals {
 
 struct Output {
   uint8_t nav = NAV_NO_PHONE;   // NavState: where the shown speed comes from
+  uint8_t gps = NAV_NO_PHONE;   // the phone's GPS whatever the car does: NAV_NO_PHONE, NAV_NO_FIX, NAV_LIVE
   float speedKmh = -1;          // shown speed; < 0 = none
   float carKmh = 0;             // corrected car speed (valid with in.obdSpeed)
   float obdKmh = -1, gpsKmh = -1;          // both sources for the comparison screen; < 0 = none

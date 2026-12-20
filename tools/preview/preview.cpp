@@ -169,6 +169,8 @@ int main(int argc, char** argv) {
   shots[5].s.toast = "LEVEL SET"; shots[5].s.toastAge = 1.0f;
   for (int i = 6; i <= 8; i++) { shots[i].s.maxKmh = 112; shots[i].s.tripKm = 48.6f; }
   shots[6].s.nav = NAV_LIVE; shots[6].s.speedKmh = 87.4f; shots[6].s.courseDeg = 47.f;
+  for (int i : {6, 8, 9, 10}) shots[i].s.gps = NAV_LIVE;          // phone with a fix; 9: the car's speed is shown anyway
+  for (int i : {6, 7, 8}) shots[i].s.obdNote = "OBD NO ANSWER";   // no car speed: the bus line says why
   for (int i = 9; i <= 10; i++) { shots[i].s.maxKmh = 112; shots[i].s.tripKm = 48.6f; }
   for (int i = 6; i <= 10; i++) { shots[i].s.tripBKm = 2318.4f; shots[i].s.avgL100 = 15.2f; }
   shots[9].s.tripBKm = 612.7f;

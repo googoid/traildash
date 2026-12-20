@@ -26,7 +26,8 @@ the 2005 4Runner). Older K-line / J1850 cars don't work this way.
   don't feed OBD pin 16 (+12 V) into the 3V3 / 5V pins.
 - Twist CAN-H and CAN-L together; keep the run to the OBD port short (< 1 m is easy).
 - The `Rs` pin is tied to GND on these boards (full speed): leave it.
-- Status on the engine screen: **IGNITION OFF?** = nothing answers (car off, or CAN-H/L not
+- Status on the engine screen (the speed screen shows it on its first status line, apart from the
+  phone's GPS state on the second): **IGNITION OFF?** = nothing answers (car off, or CAN-H/L not
   connected), **CAN BUS ERROR** = bus off (CAN-H and CAN-L swapped, or a bad connection),
   **CAN FAILED** = the driver didn't start. Details in `/incl/obd.txt` (serial `o`). Serial `n` prints the CAN
   controller's counters, how many requests were answered, timed out or refused, and how many frames or log
@@ -44,13 +45,25 @@ the 2005 4Runner). Older K-line / J1850 cars don't work this way.
 - **Listen-only** (`can_listen = 1` in config.txt, the default for now): the CAN controller never
   transmits, not even ACKs, so it can't ask for OBD values. On the 2005 4Runner it reads speed and rpm
   from the car's own frames instead (`3D0` byte A = km/h, `2C4` A B = rpm × 1.28, decoded from a drive;
-  `obdproto::toyota::broadcast`): the speedometer shows **OBD**, the rev gauge and trips work; coolant,
-  voltage, fuel use and gear stay `--`. Without those frames (another car) the speed comes from the
+  `obdproto::toyota::broadcast`): the speedometer shows **OBD**, the rev gauge, trips, gear and lever
+  work; coolant, voltage and fuel use stay `--`. Without those frames (another car) the speed comes from the
   phone's GPS and the status reads **CAN LISTEN**. With `can_log = 1` as well, the car's own bus traffic goes to `/incl/can.txt`: one line
   `seconds ID len data` per frame whose ID is new or whose data changed (repeats are only counted),
   and every 10 s `obd.txt` gets the frame rate, number of IDs and receive errors. For the blue GY-230
   "VP230" boards, which receive but can't drive the bus; use `can_listen = 0` with a transceiver that
   can (TJA1051T/3, genuine SN65HVD230). Serial `x` still prints a 3 s per-ID summary.
+
+## CAN modes
+
+| Mode | Settings | Transmits | Gives |
+|---|---|---|---|
+| Listen-only (default) | `can_listen = 1` | nothing, not even ACKs | speed, rpm, gear and lever from the 2005 4Runner's own frames; GPS speed on other cars |
+| Listen-only with bus log | `can_listen = 1`, `can_log = 1` | nothing | the same, and all bus traffic in `/incl/can.txt` (the filter is opened for it) |
+| Active | `can_listen = 0` | OBD requests to the engine computer, ACKs | everything: also coolant, voltage, fuel use, fault codes |
+| Bench firmware (`pio run -e bench`) | as above, plus `obd_probe`, serial `k` | also the loopback self-test and the Toyota data block probe | diagnostics; not for daily driving |
+| Bluetooth ELM327 | `obd_elm = 1` | through the adapter | as active, slower; the transceiver is left alone |
+
+A change of mode takes effect after a restart.
 
 ## Fallback: a Bluetooth ELM327 adapter
 

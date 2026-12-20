@@ -93,15 +93,18 @@ static void sources() {
   noFix.dt = DT;
   noFix.phone = true;
   o = c.step(noFix, t);
-  assert(o.nav == NAV_NO_FIX && o.speedKmh < 0 && o.gpsKmh < 0);
+  assert(o.nav == NAV_NO_FIX && o.gps == NAV_NO_FIX && o.speedKmh < 0 && o.gpsKmh < 0);
   noFix.phone = false;
   noFix.gpsSpeed = true;   // a fix that outlived the connection is not used
   noFix.gpsMs = 20;
   o = c.step(noFix, t);
-  assert(o.nav == NAV_NO_PHONE && o.speedKmh < 0 && o.gpsKmh < 0);
+  assert(o.nav == NAV_NO_PHONE && o.gps == NAV_NO_PHONE && o.speedKmh < 0 && o.gpsKmh < 0);
 
   o = run(c, t, withGps(car(40), 41), 90);   // the car takes over
   assert(o.nav == NAV_OBD && near(o.speedKmh, 40, 1e-3) && near(t.tripKm, 1, 0.001));
+  // ... and the phone's state is still reported by itself, whatever supplies the speed
+  assert(o.gps == NAV_LIVE);
+  assert(c.step(car(40), t).gps == NAV_NO_PHONE && c.step(car(40), t).nav == NAV_OBD);
 }
 
 // The comparison only collects while both speeds are fast and the fix is accurate.
