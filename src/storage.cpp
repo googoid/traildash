@@ -379,6 +379,67 @@ bool saveConfig() {
   return checked(good);
 }
 
+// ------------------------------------------------------------------ firmware update
+static const char* const updateImage = SDDIR "/update.bin";
+static const char* const updateMarker = SDDIR "/update.txt";
+static int updateFd = -1;
+
+bool stageUpdate(const uint8_t* image, size_t size, const uint8_t sha[32]) {
+  if (!ok) return false;
+  unlink(updateMarker);   // whatever was staged before is void from here on
+  int fd = open(updateImage, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (fd < 0) return checked(false);
+  bool good = true;
+  for (size_t off = 0; good && off < size;) {
+    const size_t n = size - off < 16384 ? size - off : 16384;
+    good = write(fd, image + off, n) == (ssize_t)n;
+    off += n;
+  }
+  good = good && fsync(fd) == 0;
+  good = close(fd) == 0 && good;
+  char text[112];
+  int n = snprintf(text, sizeof text, "size=%lu\nsha256=", (unsigned long)size);
+  for (int i = 0; i < 32; i++) n += snprintf(text + n, sizeof text - n, "%02x", sha[i]);
+  snprintf(text + n, sizeof text - n, "\n");
+  good = good && writeFile(updateMarker, text);
+  if (!good) { unlink(updateMarker); unlink(updateImage); }
+  return checked(good);
+}
+
+bool updateStaged() {
+  struct stat info;
+  return ok && stat(updateMarker, &info) == 0;
+}
+
+bool openUpdate(size_t& size, uint8_t sha[32]) {
+  struct stat info;
+  if (!updateStaged()) return false;
+  char text[112];
+  const bool readable = readFile(updateMarker, text, sizeof text);
+  if (unlink(updateMarker) != 0 || !readable) return false;   // still there: it would be tried at every start
+  unsigned long n = 0;
+  const char* hex = strstr(text, "sha256=");
+  if (sscanf(text, "size=%lu", &n) != 1 || !hex) return false;
+  hex += 7;
+  for (int i = 0; i < 32; i++) {
+    unsigned b;
+    if (sscanf(hex + 2 * i, "%2x", &b) != 1) return false;
+    sha[i] = (uint8_t)b;
+  }
+  if (stat(updateImage, &info) != 0 || (unsigned long)info.st_size != n) return false;
+  updateFd = open(updateImage, O_RDONLY);
+  size = n;
+  return updateFd >= 0;
+}
+
+int readUpdate(uint8_t* buf, size_t n) { return updateFd < 0 ? -1 : (int)read(updateFd, buf, n); }
+
+void closeUpdate() {
+  if (updateFd >= 0) close(updateFd);
+  updateFd = -1;
+  unlink(updateImage);
+}
+
 void SettingsSaver::queueLevel(const float m[9]) {
   memcpy(level, m, sizeof level);
   levelWrite = Write::Pending;

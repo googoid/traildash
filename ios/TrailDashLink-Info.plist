@@ -12,6 +12,8 @@
 	<string>Your GPS speed and heading are sent to TrailDash in your car, and fill-ups record the gas station they were made at.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Your GPS speed and heading are sent to TrailDash in your car, and fill-ups record the gas station they were made at.</string>
+	<key>TDFirmwareHost</key>
+	<string>$(FIRMWARE_HOST)</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connects to TrailDash to send it your speed.</string>
 </dict>

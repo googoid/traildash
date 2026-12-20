@@ -86,7 +86,12 @@ int main(int argc, char** argv) {
     {"menu_dtc",      mk(SCREEN_DTC, 0.f, 0.f)},
     {"dtc_off",       mk(SCREEN_DTC, 0.f, 0.f)},
     {"dtc_reading",   mk(SCREEN_DTC, 0.f, 0.f)},
+    {"update",        mk(SCREEN_SPEED, 0.f, 0.f)},
   };
+  {   // firmware update coming in from the phone
+    UiState& e = shots[sizeof shots / sizeof shots[0] - 1].s;
+    e.nav = NAV_OBD; e.speedKmh = 0; e.selector = 'N'; e.tripKm = 48.6f; e.tripBKm = 612.7f; e.updatePct = 42;
+  }
   auto dtc = [&](int i, int mil, std::initializer_list<const char*> stored, int nStored,
                  std::initializer_list<const char*> pending, int nPending) {
     UiState& e = shots[i].s;

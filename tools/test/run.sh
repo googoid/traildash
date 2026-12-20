@@ -27,6 +27,9 @@ c++ -std=c++17 -O2 -Wall -Isrc src/obd_proto.cpp tools/test/obd_test.cpp -o .pio
 .pio/test/obd_test
 c++ -std=c++17 -O2 -Wall -Isrc src/pairing.cpp tools/test/pairing_test.cpp -o .pio/test/pairing_test
 .pio/test/pairing_test
+c++ -std=c++17 -O2 -Wall -Itools/test/host -Isrc -DTRAILDASH_SD_MOUNT='"."' \
+  src/settings.cpp src/storage.cpp src/ota.cpp tools/test/ota_test.cpp -o .pio/test/ota_test
+.pio/test/ota_test
 if command -v swiftc >/dev/null; then
   swiftc -module-cache-path .pio/test/ModuleCache ios/TrailDashLink/DeviceConfig.swift \
     ios/TrailDashLink/AirStatus.swift tools/test/level_test.swift -o .pio/test/level_test

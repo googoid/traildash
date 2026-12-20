@@ -30,6 +30,7 @@
 #include "ecoflow.h"
 #include "air.h"
 #include "menu.h"
+#include "ota.h"
 #include "remote.h"
 #include "settings.h"
 #include "storage.h"
@@ -161,6 +162,7 @@ static void startLevel() {
 }
 
 // ------------------------------------------------------------------ menu actions
+static std::atomic<bool> updateStaged{false};   // SD task: a firmware update is on the card, restart to install it
 static uint32_t restartAt = 0;   // sensor task: restart then (0 = not asked for)
 
 static void runAction(menu::Action a, uint32_t now) {
@@ -270,6 +272,7 @@ static void sensorTask(void*) {
       sh.menuOpen = gestures.open();
       sh.menuPressed = gestures.pressed();
       sh.holdProgress = gestures.progress();
+      if (updateStaged.exchange(false)) restartAt = (now + 1500) | 1;   // long enough for the phone to hear of it
       if (restartAt && (int32_t)(now - restartAt) >= 0) esp_restart();
       if (const char* note = air::takeNotice()) showToast(note);   // calibrated in the app
       if (const char* note = pairing::takeNotice()) showToast(note);
@@ -507,6 +510,15 @@ static void saveLevel() {
   if (!ok) { delay(100); esp_restart(); }   // should not happen; a reboot recovers the display
 }
 
+// A firmware installed by the last update has shown frames for a while: tell the bootloader
+// to keep it. A flash write like saveLevel(), so the screen blanks for a moment.
+static void keepUpdate() {
+  board::setBacklight(0);
+  board::displayPause();
+  ota::confirm();
+  if (!board::displayResume()) { delay(100); esp_restart(); }
+}
+
 static void renderTask(void*) {
   bool backlightOff = true;    // setup() leaves it off
   bool firstFrame = true;
@@ -520,6 +532,8 @@ static void renderTask(void*) {
 
   for (;;) {
     esp_task_wdt_reset();
+    // a newly installed firmware has run long enough: keep it (flash write, the display pauses)
+    if (backgroundsReady && ota::onTrial() && millis() > ota::TRIAL_MS) { keepUpdate(); backlightOff = true; }
     // without an SD card the level goes to internal flash (display must pause for that)
     if (!storage::mounted() && tilt::hasUnsavedLevel()) { saveLevel(); backlightOff = true; }
     uint32_t nowUs = micros();
@@ -537,6 +551,7 @@ static void renderTask(void*) {
     st.leveling = sh.leveling;
     st.levelSet = sh.levelSet;
     st.sensorOk = sh.sensorOk;
+    st.updatePct = (int8_t)ota::percent();
     st.toast = sh.toast;
     st.toastAge = (millis() - sh.toastAt) * 1e-3f;
     if (st.toast && st.toastAge > 3.f) sh.toast = nullptr;
@@ -756,6 +771,34 @@ static void storageTask(void*) {
       }
     }
 
+    // firmware update from the phone (ota.h): once complete, onto the card and restart
+    switch (ota::poll(now, sh.speedKmh > ota::MOVING_KMH)) {
+      case ota::STEP_SAVE: {
+        blelink::otaNotify();
+        size_t n;
+        const uint8_t* sha;
+        const uint8_t* image = ota::image(n, sha);
+        const uint32_t t0 = millis();
+        const bool ok = image && storage::stageUpdate(image, n, sha);
+        Serial.printf("[ota] %u bytes %s in %u ms\n", (unsigned)n, ok ? "written to the card" : "- card write FAILED",
+                      (unsigned)(millis() - t0));
+        if (ok) {   // the restart loses nothing: trips and peaks first
+          stateSaver.request();
+          stateSaver.poll(millis(), saved, currentState);
+        }
+        ota::saved(ok);
+        blelink::otaNotify();
+        if (ok) updateStaged = true; else showToast("UPDATE FAILED");
+        break;
+      }
+      case ota::STEP_CHANGED:
+        blelink::otaNotify();
+        if (ota::state() == ota::FAILED) showToast("UPDATE FAILED");
+        break;
+      default:
+        break;
+    }
+
     float m[9];
     if (tilt::takePendingLevel(m)) settingsSaver.queueLevel(m);
     if (!settingsSaver.poll(now)) showToast("SD WRITE FAILED");
@@ -833,6 +876,7 @@ void setup() {
   board::begin();
   tilt::begin();
   sh.levelSet = tilt::isLevelCalibrated();
+  ota::onTrial();   // reads flash: looked up here, asked later
   board::setBacklight(0);
   bootMark("board");
   if (!board::reserveDisplayMemory()) Serial.println("[boot] strip buffer alloc FAILED");
@@ -851,6 +895,15 @@ void setup() {
   loadFromSd();
   loadPairing();
   bootMark("sd");
+  // A firmware update waiting on the card: install it now, while nothing is shown yet. The
+  // panel is stopped for it (flash access) and the device restarts into the new firmware.
+  if (storage::updateStaged()) {
+    bool failed = false;
+    board::displayPause();
+    if (ota::installStaged(failed)) { delay(100); esp_restart(); }
+    if (!board::displayResume()) Serial.println("[boot] display restart FAILED");
+    if (failed) showToast("UPDATE FAILED");
+  }
   if (!storage::mounted()) showToast("NO SD CARD");
   else if (storage::hadError()) showToast("SD CONFIG FAILED");
 

@@ -10,4 +10,9 @@ PRODUCT_BUNDLE_IDENTIFIER = com.example.TrailDashLink
 // iCloud (car log sync). The container is iCloud.<bundle ID>; automatic signing registers it.
 CODE_SIGN_ENTITLEMENTS = TrailDashLink.entitlements
 
+// Firmware updates: the server the app fetches TrailDash firmware from, host name only
+// (https://<host>/traildash/display/manifest.json, published by tools/publish_firmware.sh).
+// Empty: the app offers no updates. Set your own in Local.xcconfig.
+FIRMWARE_HOST =
+
 #include? "Local.xcconfig"

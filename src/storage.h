@@ -9,6 +9,7 @@
 //  /incl/obd.txt             OBD diagnostics (CAN bus state, engine ECU, supported PIDs)
 //  /incl/probe.txt           raw Toyota mode-21 replies while probing (config.txt: obd_probe)
 //  /incl/ecoflow.txt         EcoFlow Delta 2 diagnostics (advertisement, services, first frames)
+//  /incl/update.bin|txt      firmware update waiting to be installed at the next start-up (ota.h)
 //
 // Unlike the internal flash, the SD card can be written while the display runs.
 // Records are written alternately to two files with a sequence number and a
@@ -79,6 +80,16 @@ class SettingsSaver {
 
 // Append text to /incl/<name> (rotated to <name>.old above maxBytes).
 bool appendText(const char* name, const char* text, size_t len, size_t maxBytes = 512 * 1024);
+
+// Firmware update (ota.h). update.txt ("size=N", "sha256=<hex>") is written after the image
+// and says it is complete.
+bool stageUpdate(const uint8_t* image, size_t size, const uint8_t sha[32]);
+// Start-up: take the staged image, if any. The marker is removed first, so an image is
+// never tried twice. Then read it front to back and close it (which deletes it).
+bool updateStaged();   // cheap: asked at every start-up
+bool openUpdate(size_t& size, uint8_t sha[32]);
+int readUpdate(uint8_t* buf, size_t n);   // bytes read, 0 at the end, < 0 on error
+void closeUpdate();
 
 // Serial access (laptop, no card reader): list the files, print the last `tail` bytes of one.
 void listFiles();

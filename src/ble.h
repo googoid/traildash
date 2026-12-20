@@ -38,6 +38,11 @@ enum : uint8_t { CMD_NONE = 0, CMD_SET_LEVEL = 1, CMD_RESET_PEAKS = 2, CMD_RESET
 // key: writes are ignored, the settings read is just "v=1", "locked=1" and "fw=...".
 #define PAIR_CHAR_UUID   "5B26432F-97D8-4C71-9645-ABDCC3569827"
 
+// Firmware update (same service), see ota.h: control (write, read, notify) and data (write
+// without response). Only for a phone that proved the pairing key.
+#define OTA_CHAR_UUID      "6DB4507A-0251-46F6-A1DD-95A788BD1851"
+#define OTA_DATA_CHAR_UUID "76ECE8B6-E73F-4D05-9022-9FC0A1B38323"
+
 // Packet v1, little-endian, 10 bytes:
 //   u8  version (=1)
 //   u8  flags        bit0 speed valid, bit1 course valid
@@ -71,4 +76,6 @@ void setStatus(bool card, bool sensor, bool levelSet, tilt::LevelState level);
 void setOdo(double km);
 // ... and a new value the app wrote ("odo=<km>"): true once per write.
 bool takeOdo(double& km);
+// Firmware update: notify the phone of the status (ota::status) after it changed.
+void otaNotify(bool resend = false);
 }

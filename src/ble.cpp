@@ -1,6 +1,7 @@
 #include "ble.h"
 #include "air.h"
 #include "config.h"
+#include "ota.h"
 #include "pairing.h"
 #include "remote.h"
 #include "settings.h"
@@ -61,6 +62,7 @@ class ServerCb : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer* s, NimBLEConnInfo& info, int reason) override {
     remote::onDisconnect(info.getConnHandle());
     air::onDisconnect(info.getConnHandle());
+    ota::onDisconnect(info.getConnHandle());
     pairing::onDisconnect(info.getConnHandle());
     nConnected = s->getConnectedCount();
     Serial.printf("[ble] disconnected, reason %d (%d left)\n", reason, nConnected);
@@ -212,6 +214,45 @@ void setStatus(bool card, bool sensor, bool levelSet, tilt::LevelState level) {
   __atomic_store_n(&status, st, __ATOMIC_RELAXED);
 }
 
+// Firmware update (ota.h). The status goes out as a notification, also from the SD task.
+static NimBLECharacteristic* otaChar = nullptr;
+
+void otaNotify(bool resend) {
+  if (!otaChar) return;
+  uint8_t s[ota::STATUS_LEN];
+  otaChar->notify(s, ota::status(s, resend));
+}
+
+class OtaCb : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    uint8_t s[ota::STATUS_LEN];
+    c->setValue(s, ota::status(s));
+  }
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    const uint16_t h = info.getConnHandle();
+    if (!pairing::phoneAllowed(h)) return;
+    // an open (unpaired) device takes settings from anyone nearby, but not firmware
+    uint8_t ps[pairing::STATUS_LEN];
+    pairing::status(h, millis(), ps);
+    const uint8_t proved = pairing::FLAG_PAIRED | pairing::FLAG_AUTHORIZED;
+    NimBLEAttValue v = c->getValue();
+    if (!ota::control(h, (ps[1] & proved) == proved, storage::mounted(), v.data(), v.size(), millis())) return;
+    // the shortest interval iOS takes while the image comes in, the usual one otherwise
+    const bool receiving = ota::state() == ota::RECEIVING;
+    NimBLEDevice::getServer()->updateConnParams(h, receiving ? 12 : 24, receiving ? 12 : 40, 0, 400);
+    Serial.printf("[ota] request %u from the phone, state %u\n", v[0], ota::state());
+    otaNotify();
+  }
+};
+
+class OtaDataCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    NimBLEAttValue v = c->getValue();
+    const ota::Reply r = ota::data(info.getConnHandle(), v.data(), v.size(), millis());
+    if (r != ota::QUIET) otaNotify(r == ota::RESEND);
+  }
+};
+
 // Remote IMU (shared/imu_link.h): batches of raw samples, ~25 writes/s.
 class ImuCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
@@ -256,6 +297,11 @@ bool begin() {
   airCalChar->setCallbacks(new AirCalCb());
   svc->createCharacteristic(PAIR_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, 1 + pairing::PROOF_LEN)
       ->setCallbacks(new PairCb());
+
+  otaChar = svc->createCharacteristic(OTA_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY,
+                                      1 + 4 + ota::SHA_LEN);
+  otaChar->setCallbacks(new OtaCb());
+  svc->createCharacteristic(OTA_DATA_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR)->setCallbacks(new OtaDataCb());
 
   NimBLEService* imuSvc = srv->createService(IMU_SERVICE_UUID);
   NimBLECharacteristic* imuCh = imuSvc->createCharacteristic(

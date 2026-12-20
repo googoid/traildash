@@ -1022,6 +1022,18 @@ static void overlays(const UiState& s) {
     gfx.text(font_tiny, "keep the car still", CX, 264, DIM, 0);
   }
 
+  if (s.updatePct >= 0 && !s.menuOpen) {   // firmware update from the phone (ota.h)
+    char pct[8];
+    snprintf(pct, sizeof pct, "%d%%", s.updatePct);
+    gfx.circle(CX, CY, 150, Paint(0x03060A, 0.86f));
+    gfx.ring(CX, CY, 150, 151.5f, Paint(ACCENT, 0.35f));
+    gfx.ring(CX, CY, 130, 136, Paint(TXT, 0.10f));
+    if (s.updatePct > 0) gfx.arc(CX, CY, 130, 136, 0, 3.6f * s.updatePct, Paint(ACCENT));
+    gfx.text(font_med, s.updatePct < 100 ? "UPDATE" : "INSTALLING", CX, 216, TXT, 0);
+    gfx.text(font_med, pct, CX, 262, TXT, 0);
+    gfx.text(font_tiny, s.updatePct < 100 ? "keep the ignition on" : "restarting", CX, 292, DIM, 0);
+  }
+
   if (s.toast && s.toastAge < 2.6f) {
     float a = clampf(s.toastAge / 0.15f, 0, 1) * clampf((2.6f - s.toastAge) / 0.35f, 0, 1);
     float w = gfx.textWidth(font_med, s.toast) + 56;

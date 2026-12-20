@@ -276,9 +276,7 @@ struct AdvancedPage: View {
             }
 
             if let firmware = config.firmware {
-                Section {
-                    LabeledContent("Firmware", value: firmware)
-                }
+                FirmwareSection(current: firmware)
             }
         }
     }

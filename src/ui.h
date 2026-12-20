@@ -23,6 +23,7 @@ struct UiState {
   bool  leveling = false;               // level calibration in progress
   bool  levelSet = true;                // a level reference is stored
   bool  sensorOk = true;                // tilt sensor (remote IMU) delivering; false = "NO SENSOR"
+  int8_t updatePct = -1;                // firmware update coming in from the phone: 0..100, -1 = none
   const char* toast = nullptr;          // transient message
   float toastAge = 0;                   // seconds since toast appeared
   float t = 0;                          // seconds since boot (animations)

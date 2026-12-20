@@ -74,6 +74,12 @@ final class LinkManager: NSObject, ObservableObject {
     /// calibration page asks for it).
     @Published private(set) var airSupported = false
     @Published private(set) var airStatus: AirStatus?
+    /// The firmware can be updated over this link (FirmwareUpdater does it).
+    @Published private(set) var otaSupported = false
+    /// Firmware update, on the main queue: the device's status, room for more data, link lost.
+    var onOtaStatus: ((OtaStatus) -> Void)?
+    var onOtaReady: (() -> Void)?
+    var onOtaLinkLost: (() -> Void)?
     @Published var enabled: Bool {
         didSet {
             UserDefaults.standard.set(enabled, forKey: Keys.enabled)
@@ -103,6 +109,8 @@ final class LinkManager: NSObject, ObservableObject {
     private var controlChar: CBCharacteristic?
     private var airChar: CBCharacteristic?
     private var pairChar: CBCharacteristic?
+    private var otaChar: CBCharacteristic?
+    private var otaDataChar: CBCharacteristic?
     private var proofSent = false       // one try per connection
     private var provingKey = false      // the proof write is in flight
     private var linkStarted = false     // GPS and settings are running on this connection
@@ -387,6 +395,28 @@ final class LinkManager: NSObject, ObservableObject {
         }
     }
 
+    // MARK: firmware update (the transfer itself is in FirmwareUpdater)
+
+    /// A request on the update's control characteristic; the answer comes through `onOtaStatus`.
+    @MainActor
+    func otaControl(_ data: Data) async throws {
+        try await write(data, to: otaChar)
+    }
+
+    /// Image bytes that fit in one data packet.
+    var otaChunkLength: Int {
+        max(20, (peripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 24) - OtaProtocol.dataHeader)
+    }
+
+    /// Queue one data packet. False: no room right now, `onOtaReady` says when to go on.
+    func otaSend(_ packet: Data) -> Bool {
+        guard let p = peripheral, let c = otaDataChar, p.state == .connected, p.canSendWriteWithoutResponse else {
+            return false
+        }
+        p.writeValue(packet, for: c, type: .withoutResponse)
+        return true
+    }
+
     /// One acknowledged write at a time (control, air bag and pairing characteristics).
     @MainActor
     private func write(_ data: Data, to characteristic: CBCharacteristic?) async throws {
@@ -405,6 +435,7 @@ final class LinkManager: NSObject, ObservableObject {
                 self.controlChar = nil
                 self.airChar = nil
                 self.pairChar = nil
+                self.otaChar = nil
                 self.central.cancelPeripheralConnection(p)
             }
             p.writeValue(data, for: c, type: .withResponse)
@@ -467,6 +498,10 @@ final class LinkManager: NSObject, ObservableObject {
         controlChar = nil
         airChar = nil
         pairChar = nil
+        otaChar = nil
+        otaDataChar = nil
+        otaSupported = false
+        onOtaLinkLost?()
         proofSent = false
         provingKey = false
         linkStarted = false
@@ -563,7 +598,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard let s = p.services?.first(where: { $0.uuid == NavProtocol.service }) else { return }
         p.discoverCharacteristics([NavProtocol.characteristic, NavProtocol.config, NavProtocol.control,
-                                   NavProtocol.air, NavProtocol.pairing], for: s)
+                                   NavProtocol.air, NavProtocol.pairing, NavProtocol.ota, NavProtocol.otaData], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
@@ -574,6 +609,10 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         airChar = chars.first { $0.uuid == NavProtocol.air }
         airSupported = airChar != nil
         pairChar = chars.first { $0.uuid == NavProtocol.pairing }
+        otaChar = chars.first { $0.uuid == NavProtocol.ota }
+        otaDataChar = chars.first { $0.uuid == NavProtocol.otaData }
+        otaSupported = otaChar != nil && otaDataChar != nil
+        if let otaChar, otaSupported { p.setNotifyValue(true, for: otaChar) }
         proofSent = false
         provingKey = false
         linkStarted = false
@@ -588,6 +627,10 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
         guard p == peripheral else { return }
+        if c == otaChar {
+            if error == nil, let status = c.value.flatMap({ OtaStatus(data: $0) }) { onOtaStatus?(status) }
+            return
+        }
         if c == airChar {
             let status = error == nil ? c.value.flatMap { AirStatus(data: $0) } : nil
             if let status { airStatus = status }
@@ -620,6 +663,10 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         finishReads(error == nil && c.value != nil ? config : nil)
     }
 
+    func peripheralIsReady(toSendWriteWithoutResponse p: CBPeripheral) {
+        if p == peripheral { onOtaReady?() }
+    }
+
     private func rememberOdometer(_ km: Double) {
         let now = Date()
         lastOdometer = (km, now)
@@ -629,7 +676,8 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
-        guard p == peripheral, c == configChar || c == controlChar || c == airChar || c == pairChar else { return }
+        guard p == peripheral,
+              c == configChar || c == controlChar || c == airChar || c == pairChar || c == otaChar else { return }
         if c == pairChar, provingKey {   // the proof went out: ask what the device made of it
             provingKey = false
             p.readValue(for: c)
@@ -648,7 +696,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
             } else {
                 flushConfig()
             }
-        case NavProtocol.control, NavProtocol.air, NavProtocol.pairing:
+        case NavProtocol.control, NavProtocol.air, NavProtocol.pairing, NavProtocol.ota:
             let waiter = commandWaiter
             commandWaiter = nil
             if let error { waiter?.resume(throwing: error) } else { waiter?.resume() }

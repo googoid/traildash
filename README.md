@@ -182,7 +182,7 @@ and five pages; with TrailDash connected each row shows its current values:
 - **Phone Link**: send speed on/off, restart after swipe-away, the Location permission, pairing,
   connection details and *Forget Device*. This page also works without TrailDash connected.
 - **Advanced**: fuel (LPG / petrol), drive log on/off + interval, OBD probe, Bluetooth OBD adapter
-  (on/off + name), firmware revision.
+  (on/off + name), firmware revision and [update](#firmware-update-from-the-phone).
 
 The device pages change the `config.txt` settings live.
 **Odometer**: TrailDash counts a total km that is never reset (from the car's corrected speed, kept in
@@ -302,6 +302,40 @@ pins, listen-only mode, status messages and the Toyota gear decoding:
 [docs/obd-wiring.md](docs/obd-wiring.md). Without a working transceiver, a Bluetooth ELM327 adapter in
 the OBD port can stand in (`obd_elm = 1`, same document).
 
+## Firmware update from the phone
+
+After one USB flash of a firmware that has it, the display can be updated from the app:
+*TrailDash → Advanced → Check for Update* asks your server what it has (only when you tap it),
+*Install* downloads the image and sends it over Bluetooth. The app shows a progress bar, the display a
+progress ring. A transfer takes a few minutes; stay near the car with the ignition on.
+
+1. The display collects the image in PSRAM and checks its SHA-256.
+2. It writes the image to the SD card (`/incl/update.bin`, then `update.txt`) and restarts.
+3. At start-up, before anything is shown, it copies the image from the card to the spare app partition
+   (flash can't be written while the panel runs), checks it again and restarts into it. The screen is dark
+   for about half a minute in all.
+4. The new firmware runs on trial: if it resets within its first 15 s of showing frames, the bootloader
+   starts the previous firmware again. The screen blinks once when the trial is over.
+
+Updates need the SD card, are taken only from the [paired](#pairing) phone (an unpaired display takes
+settings from anyone nearby, but not firmware) and are refused above 3 km/h. If anything fails, the
+old firmware keeps running and the app says why. A USB flash (`pio run -t upload`) always works too.
+
+**Server**: any HTTPS host that serves a directory as `https://<host>/traildash/display/`. Put its host
+name in `ios/Local.xcconfig` (gitignored, so it stays out of this repo):
+
+```
+FIRMWARE_HOST = firmware.example.com
+```
+
+`tools/publish_firmware.sh ["what changed"]` builds the firmware and uploads `traildash-<revision>.bin`
+and `manifest.json` (version, size, SHA-256, file, date, notes) to `/var/www/traildash/display/` on that
+host over ssh (`root@<host>`, or `$TRAILDASH_FW_SSH`), keeping the last five images. It refuses
+uncommitted changes, because the version is the git revision. The app offers the server's image
+whenever its version differs from what the display runs.
+
+Protocol: `src/ota.h`. Host test: `tools/test/ota_test.cpp`.
+
 ## Settings and SD card
 
 `src/config.h` holds the defaults (and filter tuning). With a microSD card (FAT32) in the display,
@@ -319,6 +353,7 @@ limits and EcoFlow account ID are local settings and cannot be changed from the 
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
 | `/incl/link_a.txt`, `link_b.txt` | Bluetooth [pairing](#pairing): the phone's key, the sensors' addresses |
 | `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B, air bag pressures |
+| `/incl/update.bin`, `update.txt` | a [firmware update](#firmware-update-from-the-phone) waiting for the next start-up; removed when it is installed |
 | `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
 | `/incl/can.txt` | CAN listen-only log (`can_listen = 1`): every changed frame of the car's bus, `seconds ID len data`; renamed to `can.txt.old` above 64 MB |
 | `/incl/probe.txt` | OBD probe (`obd_probe = 1`, Toyota only): the gear / selector data blocks (21DA, 21E6, 21D9), each reply logged when it changes (also printed to serial), with speed / rpm / throttle / gear / selector |
@@ -363,7 +398,8 @@ bottom of the app's *TrailDash → Advanced* page.
   in the car the panel came out of it with corrupted settings).
 - Flash is never accessed while the display runs (the panel interrupt reads PSRAM, which is
   unavailable during flash operations) — without an SD card the panel is stopped for a moment when the
-  level reference is saved. The SD card (`storage.cpp`, 1-bit SDMMC on the panel's init-SPI pins, which
+  level reference is saved, and a firmware update is installed at start-up from the SD card
+  (`ota_flash.cpp`). The SD card (`storage.cpp`, 1-bit SDMMC on the panel's init-SPI pins, which
   are released after display init) has no such restriction; it is written from a low-priority task.
 
 ## UI preview on a PC
