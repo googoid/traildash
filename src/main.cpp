@@ -749,7 +749,7 @@ static void storageTask(void*) {
     int n = snprintf(b, sizeof b, "\n=== power-up, drive log %05lu, firmware %s ===\n", (unsigned long)saved.logNo,
                      FW_VERSION_STR);
     storage::appendText("obd.txt", b, n);
-    if (cfg.obdProbe) storage::appendText("probe.txt", b, n, 32u << 20);
+    if (obd::probing()) storage::appendText("probe.txt", b, n, 32u << 20);
   }
   uint32_t lastLog = 0, lastSync = millis(), lastObd = 0;
   pairing::Store link;        // BLE pairing waiting for the card

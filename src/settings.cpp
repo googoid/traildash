@@ -115,6 +115,7 @@ static bool applyLocal(Settings& s, const char* k, const char* v) {
     s.canListen = true;
     return false;
   }
+  if (!strcmp(k, "can_log")) return boolean(v, s.canLog);
   if (!strcmp(k, "air_low") || !strcmp(k, "air_high")) {
     double d;
     if (!number(v, d) || d < 0 || d > 100) return false;
@@ -245,12 +246,14 @@ size_t format(char* out, size_t size) {
       "redline = %g\n"
       "\n"
       "# 1 = also read the car's maker-specific data blocks and log them to probe.txt\n"
-      "# (slows the normal OBD values a little)\n"
+      "# (slows the normal OBD values a little). Bench firmware only: pio run -e bench\n"
       "obd_probe = %d\n"
       "\n"
-      "# 1 = CAN listen-only: never transmit, log the car's bus traffic to can.txt (no OBD values;\n"
-      "# for transceivers that can't send, like the GY-230 boards). Needs a restart.\n"
+      "# 1 = CAN listen-only: never transmit; speed, rpm and gear only if the car sends them by\n"
+      "# itself (for transceivers that can't send, like the GY-230 boards). Needs a restart.\n"
       "can_listen = %d\n"
+      "# 1 = while listening, log the car's bus traffic to can.txt. Needs a restart.\n"
+      "can_log = %d\n"
       "\n"
       "# 1 = read OBD through a Bluetooth ELM327 adapter in the OBD port instead of the CAN\n"
       "# transceiver (can_listen then doesn't matter). Needs a restart.\n"
@@ -282,7 +285,7 @@ size_t format(char* out, size_t size) {
       "ecoflow_user = %s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
       (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.remoteForward,
-      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.canListen ? 1 : 0, cfg.obdElm ? 1 : 0, cfg.obdName, cfg.speedCorrPct, fuelName(cfg.fuel),
+      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.canListen ? 1 : 0, cfg.canLog ? 1 : 0, cfg.obdElm ? 1 : 0, cfg.obdName, cfg.speedCorrPct, fuelName(cfg.fuel),
       cfg.airLowPsi, cfg.airHighPsi, cfg.airZeroMv[0], cfg.airGain[0], cfg.airZeroMv[1], cfg.airGain[1],
       cfg.airRatiometric ? 1 : 0, cfg.ecoflowUser);
   return n < 0 ? 0 : (size_t)n;

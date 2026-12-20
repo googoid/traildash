@@ -14,6 +14,12 @@ namespace obd {
 
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static Data data;
+#ifdef TRAILDASH_BENCH
+static constexpr bool BENCH = true;
+#else
+static constexpr bool BENCH = false;
+#endif
+static obdproto::CanPlan plan = {};   // set once in begin(): the CAN settings need a restart
 static bool elm = false;   // cfg.obdElm at power-up: a BLE ELM327 adapter instead of the CAN transceiver
 
 // ------------------------------------------------------------------ diagnostics log
@@ -72,6 +78,9 @@ static void clearValues() {
   portEXIT_CRITICAL(&mux);
 }
 
+bool benchBuild() { return BENCH; }
+bool probing() { return plan.probe; }
+
 Data latest() {
   portENTER_CRITICAL(&mux);
   Data d = data;
@@ -127,12 +136,12 @@ using obdproto::ID_REPLY_MIN;
 using obdproto::ID_REPLY_MAX;
 
 static bool canBegin() {
-  const bool listen = cfg.canListen;
+  const bool listen = !plan.transmit;
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)PIN_CAN_TX, (gpio_num_t)PIN_CAN_RX,
                                                         listen ? TWAI_MODE_LISTEN_ONLY : TWAI_MODE_NORMAL);
   g.tx_queue_len = listen ? 0 : 2;
-  // listen: the whole bus, ~530 frames/s on the 4Runner; normal: the replies + ~70/s speed and rpm frames
-  g.rx_queue_len = listen ? 64 : 32;
+  // raw log: the whole bus, ~530 frames/s on the 4Runner; else the replies + ~70/s speed and rpm frames
+  g.rx_queue_len = plan.rawLog ? 64 : 32;
   twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
   // Dual filter, standard frames (SJA1000 layout); mask bit 1 = don't care.
   //   filter 1: ID in bits 31..21, RTR 20, first data byte 19..16 + 3..0 -> 7E8..7EF (the replies)
@@ -143,11 +152,11 @@ static bool canBegin() {
   static_assert((ID_RPM & ~0x114u) == (ID_SPEED & ~0x114u), "one mask for both broadcast IDs");
   twai_filter_config_t f = {ID_REPLY_MIN << 21 | ID_RPM << 5,
                             0x7u << 21 | 1u << 20 | 0xFu << 16 | 0x114u << 5 | 1u << 4 | 0xFu, false};
-  if (listen) f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+  if (plan.rawLog) f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
   esp_err_t e = twai_driver_install(&g, &t, &f);
   if (e == ESP_OK) e = twai_start();
-  olog("[obd] CAN 500k%s on TX %d / RX %d: %s\n", listen ? " listen-only" : "", PIN_CAN_TX, PIN_CAN_RX,
-       esp_err_to_name(e));
+  olog("[obd] CAN 500k%s%s on TX %d / RX %d: %s\n", listen ? " listen-only" : "", plan.rawLog ? ", logging the bus" : "",
+       PIN_CAN_TX, PIN_CAN_RX, esp_err_to_name(e));
   return e == ESP_OK;
 }
 
@@ -497,7 +506,7 @@ static void detectToyota() {
 static uint32_t hashDA = 0, hashE6 = 0, hashD9 = 0;
 
 static void logBlock(uint8_t lid, uint32_t& hash, const uint8_t* b, int n) {
-  if (!cfg.obdProbe) return;
+  if (!plan.probe) return;
   uint32_t h = 2166136261u;   // FNV-1a of the reply
   for (int i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
   if (h == hash) return;
@@ -664,12 +673,13 @@ static void logStatus() {
 static volatile bool testWanted = false;
 void requestSelfTest() {
   if (elm) olog("[obd] self-test: the CAN transceiver isn't used (obd_elm = 1)\n");
+  else if (!BENCH) olog("[obd] self-test transmits: bench firmware only (pio run -e bench -t upload)\n");
   else testWanted = true;
 }
 
 static void selfTest() {
   at("selfTest");
-  if (cfg.canListen) {   // the loopback test transmits: not on the car's bus while asked to stay silent
+  if (!plan.selfTest) {   // the loopback test transmits: not on the car's bus while asked to stay silent
     olog("[obd] self-test transmits - set can_listen = 0 first (and run it on the bench)\n");
     return;
   }
@@ -816,9 +826,10 @@ static void sniff() {
 }
 
 // ------------------------------------------------------------------ listen-only bus log
-// cfg.canListen: the controller never transmits. Every frame whose ID is new or whose data changed
-// is logged to /incl/can.txt as "seconds ID len data" (unchanged repeats are only counted), with a
-// summary in obd.txt every 10 s. Meant for finding the car's own speed / rpm frames.
+// cfg.canListen: the controller never transmits; speed, rpm, lever and gear come from the car's own
+// frames. With cfg.canLog as well, every frame whose ID is new or whose data changed is logged to
+// /incl/can.txt as "seconds ID len data" (unchanged repeats are only counted). A summary goes to
+// obd.txt every 10 s. The log is meant for finding the car's own speed / rpm frames.
 static constexpr size_t CAN_BUF = 64 * 1024;
 // canRing: PSRAM, allocated in begin() when listening; guarded by mux. Its dropped() counts the
 // lines lost because the SD task was behind (or no card).
@@ -834,11 +845,12 @@ static void canLine(const char* line, int n) {
 static void listenTask() {
   constexpr int MAXID = 96;
   struct Seen { uint32_t id, count; uint8_t len, data[8]; };
-  Seen* seen = (Seen*)heap_caps_malloc(MAXID * sizeof(Seen), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   // internal RAM is short
-  if (!seen) { olog("[obd] listen: no memory\n"); setState(OBD_CAN_FAILED); for (;;) vTaskDelay(portMAX_DELAY); }
+  const bool rawLog = plan.rawLog;
+  Seen* seen = rawLog ? (Seen*)heap_caps_malloc(MAXID * sizeof(Seen), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;   // internal RAM is short
+  if (rawLog && !seen) { olog("[obd] listen: no memory\n"); setState(OBD_CAN_FAILED); for (;;) vTaskDelay(portMAX_DELAY); }
   int nIds = 0;
   uint32_t frames = 0, logged = 0, overflowIds = 0, t10 = millis();
-  {
+  if (rawLog) {
     char l[64];
     int n = snprintf(l, sizeof l, "# %.3f power-up / listen start: seconds ID len data\n", millis() * 1e-3);
     canLine(l, n);
@@ -864,32 +876,34 @@ static void listenTask() {
         default: break;
       }
       if (!m.extd) takeShifter(m.identifier, m.data, len);
-      int i = 0;
-      while (i < nIds && seen[i].id != m.identifier) i++;
-      bool changed = true;
-      if (i < nIds) {
-        changed = seen[i].len != len || memcmp(seen[i].data, m.data, len) != 0;
-      } else if (nIds < MAXID) {
-        seen[nIds].id = m.identifier;
-        seen[nIds].count = 0;
-        nIds++;
-      } else {
-        overflowIds++;   // more IDs than the table holds: logged every time
-        i = -1;
-      }
-      if (i >= 0) {
-        seen[i].count++;
-        seen[i].len = len;
-        memcpy(seen[i].data, m.data, len);
-      }
-      if (changed) {
-        char l[64];
-        int n = snprintf(l, sizeof l, "%.3f %0*lX %u", millis() * 1e-3, m.extd ? 8 : 3,
-                         (unsigned long)m.identifier, len);
-        for (int k = 0; k < len; k++) n += snprintf(l + n, sizeof l - n, " %02X", m.data[k]);
-        l[n++] = '\n';
-        canLine(l, n);
-        logged++;
+      if (rawLog) {
+        int i = 0;
+        while (i < nIds && seen[i].id != m.identifier) i++;
+        bool changed = true;
+        if (i < nIds) {
+          changed = seen[i].len != len || memcmp(seen[i].data, m.data, len) != 0;
+        } else if (nIds < MAXID) {
+          seen[nIds].id = m.identifier;
+          seen[nIds].count = 0;
+          nIds++;
+        } else {
+          overflowIds++;   // more IDs than the table holds: logged every time
+          i = -1;
+        }
+        if (i >= 0) {
+          seen[i].count++;
+          seen[i].len = len;
+          memcpy(seen[i].data, m.data, len);
+        }
+        if (changed) {
+          char l[64];
+          int n = snprintf(l, sizeof l, "%.3f %0*lX %u", millis() * 1e-3, m.extd ? 8 : 3,
+                           (unsigned long)m.identifier, len);
+          for (int k = 0; k < len; k++) n += snprintf(l + n, sizeof l - n, " %02X", m.data[k]);
+          l[n++] = '\n';
+          canLine(l, n);
+          logged++;
+        }
       }
     }
     if (millis() - t10 >= 10000) {
@@ -968,7 +982,7 @@ static void session() {
       setState(OBD_LIVE);
       dtcWanted = false;   // asked of the car before this one
       detectToyota();
-      if (cfg.obdProbe) plog("[probe] car answering on %03lX%s\n", (unsigned long)ecuRx, toyota ? ", gear from 21DA" : "");
+      if (plan.probe) plog("[probe] car answering on %03lX%s\n", (unsigned long)ecuRx, toyota ? ", gear from 21DA" : "");
     }
 
     // speed, rpm, airflow every round, one slow value each round; speed and rpm only while the
@@ -983,7 +997,7 @@ static void session() {
     float v;
     if (elm && !isSupported(0x42) && slow % 8 == 0 && obdelm::volts(v)) store(data.volts, data.voltsMs, v);
     slow++;
-    if (toyota && ok && (cfg.obdProbe || !fresh(bcShiftMs, BC_FRESH_MS))) toyotaStep();   // 2D0 brings both
+    if (toyota && ok && (plan.probe || !fresh(bcShiftMs, BC_FRESH_MS))) toyotaStep();   // 2D0 brings both
 
     // fault codes: on request only
     if (clearWanted) {
@@ -1034,7 +1048,7 @@ static void elmTask() {
 
 static void task(void*) {
   if (elm) elmTask();               // never returns
-  if (cfg.canListen) listenTask();  // never returns
+  if (!plan.transmit) listenTask();  // never returns
   session();
 }
 
@@ -1043,13 +1057,19 @@ static void task(void*) {
 void begin() {
   const auto psram = [](size_t n) { return (char*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
   logRing.init(psram(LOG_BUF), LOG_BUF);
-  if (cfg.obdProbe) probeRing.init(psram(PROBE_BUF), PROBE_BUF);
   elm = cfg.obdElm;
+  plan = obdproto::canPlan(cfg.canListen, cfg.canLog, cfg.obdProbe, BENCH);
+  if (elm) plan.rawLog = plan.selfTest = false;   // the transceiver is unused; the probe works through the adapter
+  if (elm && BENCH) plan.probe = cfg.obdProbe;
+  if (plan.probe) probeRing.init(psram(PROBE_BUF), PROBE_BUF);
+  if (cfg.obdProbe && !plan.probe)
+    olog("[obd] obd_probe ignored: %s\n", BENCH ? "can_listen = 1 never asks the car" : "bench firmware only (pio run -e bench)");
+  if (cfg.canLog && !plan.rawLog) olog("[obd] can_log ignored: the bus log needs can_listen = 1 and the CAN transceiver\n");
   if (elm) {
     obdelm::begin(olog);
     olog("[obd] OBD through a Bluetooth ELM327 adapter (obd_elm = 1), CAN transceiver unused\n");
   } else {
-    if (cfg.canListen) canRing.init(psram(CAN_BUF), CAN_BUF);
+    if (plan.rawLog) canRing.init(psram(CAN_BUF), CAN_BUF);
     if (!canBegin()) { setState(OBD_CAN_FAILED); return; }
   }
   xTaskCreatePinnedToCoreWithCaps(task, "obd", 6144, nullptr, 2, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

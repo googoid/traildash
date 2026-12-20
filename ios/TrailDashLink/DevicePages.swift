@@ -270,7 +270,7 @@ struct AdvancedPage: View {
             }
 
             if config.has(Key.obdProbe) {
-                OBDSection(probe: link.boolBinding(Key.obdProbe),
+                OBDSection(probe: config.probeAvailable ? link.boolBinding(Key.obdProbe) : nil,
                            elm: config.has(Key.obdElm) ? link.boolBinding(Key.obdElm) : nil,
                            name: config.string(Key.obdName))
             }
@@ -607,7 +607,8 @@ private struct SpeedCorrectionSection: View {
 
 private struct OBDSection: View {
     @EnvironmentObject private var link: LinkManager
-    let probe: Binding<Bool>
+    /// nil: the car firmware, which leaves the maker data alone
+    let probe: Binding<Bool>?
     /// nil: firmware without the ELM fallback
     let elm: Binding<Bool>?
     let name: String
@@ -617,7 +618,7 @@ private struct OBDSection: View {
 
     var body: some View {
         Section {
-            Toggle("Log Maker Data", isOn: probe)
+            if let probe { Toggle("Log Maker Data", isOn: probe) }
             if let elm {
                 Toggle("Bluetooth Adapter", isOn: elm)
                 if elm.wrappedValue {
@@ -637,7 +638,9 @@ private struct OBDSection: View {
         } header: {
             Text("OBD")
         } footer: {
-            Text(elm == nil
+            Text(probe == nil
+                 ? "Bluetooth Adapter reads the car through an ELM327 adapter in the OBD port instead of the CAN wiring; the adapter name, part of its Bluetooth name, is only needed if it isn't found automatically. Takes effect the next time TrailDash starts. Logging maker data needs the bench firmware."
+                 : elm == nil
                  ? "Logs the car's maker-specific data blocks to probe.txt. Takes effect the next time TrailDash starts and slows the engine values a little."
                  : "Logging maker data writes the car's maker-specific data blocks to probe.txt and slows the engine values a little. Bluetooth Adapter reads the car through an ELM327 adapter in the OBD port instead of the CAN wiring; the adapter name, part of its Bluetooth name, is only needed if it isn't found automatically. Both take effect the next time TrailDash starts.")
         }

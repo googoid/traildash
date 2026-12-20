@@ -401,7 +401,25 @@ static void rings() {
   }
 }
 
+// Nothing is sent while listening; the diagnostics that transmit exist in the bench build only.
+static void canPolicy() {
+  using obdproto::canPlan;
+  for (int i = 0; i < 16; i++) {
+    const bool listen = i & 1, log = i & 2, probe = i & 4, bench = i & 8;
+    const obdproto::CanPlan p = canPlan(listen, log, probe, bench);
+    assert(p.transmit == !listen);
+    if (listen) assert(!p.probe && !p.selfTest);
+    if (!bench) assert(!p.probe && !p.selfTest);
+    if (p.rawLog) assert(log && !p.transmit);
+  }
+  static_assert(!canPlan(true, false, false, false).rawLog, "listening alone writes no can.txt");
+  static_assert(canPlan(true, true, true, true).rawLog, "the raw log is its own switch");
+  static_assert(!canPlan(false, true, false, false).rawLog, "no raw log while polling");
+  static_assert(canPlan(false, false, true, true).probe && canPlan(false, false, false, true).selfTest, "bench");
+}
+
 int main() {
+  canPolicy();
   singleFrames();
   refusalsAndDeadlines();
   longReplies();

@@ -36,9 +36,12 @@
 #define OBD_CLEAR_TIMEOUT_MS 2000    // clearing the codes: the ECU erases memory before it answers
 // Probe: log the Toyota gear / selector data blocks to /incl/probe.txt when they change
 #define OBD_PROBE            1       // config.txt: obd_probe
-// Listen-only: never transmit (not even ACKs), log the car's own bus traffic to /incl/can.txt.
-// For transceivers that only receive (the GY-230 boards); no OBD values then (config.txt: can_listen)
+// (bench build only: it asks the car for more than the display needs, see obdproto::canPlan)
+// Listen-only: never transmit (not even ACKs); speed, rpm and gear only from the car's own frames.
+// For transceivers that only receive (the GY-230 boards) (config.txt: can_listen)
 #define CAN_LISTEN           1
+// While listening, also log the car's bus traffic to /incl/can.txt (config.txt: can_log)
+#define CAN_LOG              0
 #define CAN_LOG_MAX_BYTES    (64u << 20)   // can.txt is renamed to can.txt.old above this
 // Fallback: a BLE ELM327 adapter in the OBD port instead of the transceiver (config.txt: obd_elm).
 // Its advertised name contains one of these (lower case), or config.txt's obd_name.

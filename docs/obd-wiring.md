@@ -46,7 +46,7 @@ the 2005 4Runner). Older K-line / J1850 cars don't work this way.
   from the car's own frames instead (`3D0` byte A = km/h, `2C4` A B = rpm × 1.28, decoded from a drive;
   `obdproto::toyota::broadcast`): the speedometer shows **OBD**, the rev gauge and trips work; coolant,
   voltage, fuel use and gear stay `--`. Without those frames (another car) the speed comes from the
-  phone's GPS and the status reads **CAN LISTEN**. The car's own bus traffic also goes to `/incl/can.txt`: one line
+  phone's GPS and the status reads **CAN LISTEN**. With `can_log = 1` as well, the car's own bus traffic goes to `/incl/can.txt`: one line
   `seconds ID len data` per frame whose ID is new or whose data changed (repeats are only counted),
   and every 10 s `obd.txt` gets the frame rate, number of IDs and receive errors. For the blue GY-230
   "VP230" boards, which receive but can't drive the bus; use `can_listen = 0` with a transceiver that

@@ -13,6 +13,20 @@ constexpr uint32_t PENDING_MS = 5000;     // the ECU asked for more time ("respo
 constexpr int MAX_PENDING = 3;            // ... at most this often
 constexpr uint32_t REQUEST_MAX_MS = 12000;   // no request waits longer than this in total
 
+// What the CAN side may do, from the settings and the build. Listen-only never transmits.
+// The loopback self-test and the maker-data probe put extra frames on the bus for diagnostics
+// only: bench build (-DTRAILDASH_BENCH, `pio run -e bench`), and never while listening. The raw
+// bus log needs every frame, so it runs only while nothing is asked of the car.
+struct CanPlan {
+  bool transmit;   // OBD requests (and ACKs)
+  bool rawLog;     // every changed frame to can.txt
+  bool probe;      // extra Toyota mode-21 requests, logged to probe.txt
+  bool selfTest;   // serial 'k'
+};
+constexpr CanPlan canPlan(bool listen, bool canLog, bool probe, bool bench) {
+  return {!listen, canLog && listen, probe && bench && !listen, bench && !listen};
+}
+
 // The reply to one request (up to 7 bytes: service ID, then PID or block number).
 class Reply {
  public:

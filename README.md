@@ -58,9 +58,11 @@ OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired
    **LEVEL SET**.
 4. Optional: build the iPhone app (`ios/`), wire the CAN transceiver to the OBD port, insert a microSD card.
 
-The default **CAN LISTEN** mode records bus traffic without sending requests. On the 2005 4Runner it
-reads speed and rpm from the car's own frames; other engine data needs `can_listen = 0`, and on other
-cars the speed comes from the phone's GPS.
+The default **CAN LISTEN** mode never sends anything to the car. On the 2005 4Runner it
+reads speed, rpm, lever and gear from the car's own frames; other engine data needs `can_listen = 0`, and on other
+cars the speed comes from the phone's GPS. `can_log = 1` also records the bus traffic to `can.txt` while listening.
+The CAN diagnostics that transmit more than the display needs (serial `k` loopback self-test, `obd_probe`)
+are only in the bench firmware: `pio run -e bench -t upload`.
 See [OBD wiring](docs/obd-wiring.md) for transceiver requirements and configuration.
 
 To see the UI without any hardware: `tools/preview/build.sh` renders every screen to `preview/*.png`.
@@ -184,7 +186,7 @@ and five pages; with TrailDash connected each row shows its current values:
 - **Calibration**: **Set level**, car speed correction, air bag sensors, remote IMU forward axis.
 - **Phone Link**: send speed on/off, restart after swipe-away, the Location permission, pairing,
   connection details and *Forget Device*. This page also works without TrailDash connected.
-- **Advanced**: fuel (LPG / petrol), drive log on/off + interval, OBD probe, Bluetooth OBD adapter
+- **Advanced**: fuel (LPG / petrol), drive log on/off + interval, OBD probe (bench firmware only), Bluetooth OBD adapter
   (on/off + name), firmware revision and [update](#firmware-update-from-the-phone).
 
 The device pages change the `config.txt` settings live.
@@ -346,20 +348,20 @@ the user settings are in `/incl/config.txt` — written with the defaults on fir
 computer and restart, or send `C<key> = <value>` over USB serial (e.g. `Ccan_listen = 0`), which saves it like a
 change from the app (CAN and Bluetooth adapter settings still need a restart).
 Use `1` or `true` for enabled and `0` or `false` for disabled.
-An invalid `can_listen` value selects listen-only mode. The CAN mode, air bag
+An invalid `can_listen` value selects listen-only mode. The CAN mode and bus log (`can_log`), air bag
 limits and EcoFlow account ID are local settings and cannot be changed from the phone. The card also stores:
 
 | File | Content |
 |---|---|
-| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off, Bluetooth ELM327 adapter on/off + name, air bag pressure limits and sensor calibration |
+| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off, CAN bus log on/off, Bluetooth ELM327 adapter on/off + name, air bag pressure limits and sensor calibration |
 | `/incl/rlevel_a.txt`, `rlevel_b.txt` | level reference (of the remote IMU) |
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
 | `/incl/link_a.txt`, `link_b.txt` | Bluetooth [pairing](#pairing): the phone's key, the sensors' addresses |
 | `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B, air bag pressures |
 | `/incl/update.bin`, `update.txt` | a [firmware update](#firmware-update-from-the-phone) waiting for the next start-up; removed when it is installed |
 | `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
-| `/incl/can.txt` | CAN listen-only log (`can_listen = 1`): every changed frame of the car's bus, `seconds ID len data`; renamed to `can.txt.old` above 64 MB |
-| `/incl/probe.txt` | OBD probe (`obd_probe = 1`, Toyota only): the gear / selector data blocks (21DA, 21E6, 21D9), each reply logged when it changes (also printed to serial), with speed / rpm / throttle / gear / selector |
+| `/incl/can.txt` | CAN bus log (`can_listen = 1` and `can_log = 1`): every changed frame of the car's bus, `seconds ID len data`; renamed to `can.txt.old` above 64 MB |
+| `/incl/probe.txt` | OBD probe (`obd_probe = 1`, bench firmware, Toyota only): the gear / selector data blocks (21DA, 21E6, 21D9), each reply logged when it changes (also printed to serial), with speed / rpm / throttle / gear / selector |
 
 Records are written alternately to the `_a`/`_b` file with a sequence number and checksum, so a power
 cut during a write keeps the previous version. The drive log reaches the card every 10 s.
@@ -424,7 +426,7 @@ Fonts: Roboto / Roboto Condensed (Apache 2.0), regenerated with `swift tools/gen
 ## Contributing
 
 Issues and pull requests are welcome — especially OBD data from other vehicles (the
-`obd_probe` setting logs the Toyota data blocks to the SD card) and photos of installs.
+`obd_probe` setting of the bench firmware logs the Toyota data blocks to the SD card) and photos of installs.
 Licensed under the [MIT License](LICENSE).
 
 ## Development — use git

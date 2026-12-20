@@ -36,8 +36,10 @@ its tests and the updated checklist. Explain why the change is needed.
   The pairing lives on the SD card, so nothing is written to flash; serial `W` or
   deleting the files resets it. Host tests cover the window, proofs, replays, the
   stored form and both ends' proof for one key. Bench check below.
-- [ ] Keep intrusive CAN diagnostics in the bench build. Preserve listen-only as
-  the default and separate raw logging from active polling.
+- [x] Keep intrusive CAN diagnostics in the bench build (`pio run -e bench`): the
+  loopback self-test and `obd_probe`. Listen-only stays the default; the raw
+  `can.txt` log is its own setting (`can_log`, off by default, only while listening).
+  `obdproto::canPlan` decides and is host-tested for every combination.
 - [x] Create drive logs exclusively. A host test corrupts the latest state, recovers
   log 7 and creates log 10 while preserving the contents of logs 8 and 9.
 - [x] Save trip and peak resets, odometer corrections and log numbers on the next

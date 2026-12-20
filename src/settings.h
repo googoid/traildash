@@ -22,7 +22,8 @@ struct Settings {
   char remoteForward[3] = REMOTE_FORWARD;   // its axis that points forward: "+x" .. "-z"
   float redlineRpm = ENGINE_REDLINE_RPM;    // rev gauge red zone
   bool obdProbe = OBD_PROBE;           // log Toyota mode-21 data blocks to probe.txt
-  bool canListen = CAN_LISTEN;         // listen-only CAN, bus traffic to can.txt, no OBD requests
+  bool canListen = CAN_LISTEN;         // listen-only CAN: no OBD requests
+  bool canLog = CAN_LOG;               // while listening: bus traffic to can.txt
   bool obdElm = OBD_ELM;               // OBD through a BLE ELM327 adapter instead of CAN
   char obdName[24] = "";               // extra ELM adapter name to look for ("" = built-in list only)
   float speedCorrPct = SPEED_CORRECTION_PCT;   // car (OBD) speed x (1 + this / 100)

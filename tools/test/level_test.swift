@@ -9,6 +9,8 @@ struct LevelTest {
         precondition(healthy.hasCard && !healthy.hadCardError)
         let failed = DeviceConfig(data: Data("card=1\nsd_error=1\n".utf8))
         precondition(failed.hasCard && failed.hadCardError)
+        precondition(legacy.probeAvailable && DeviceConfig(data: Data("bench=1\n".utf8)).probeAvailable)
+        precondition(!DeviceConfig(data: Data("bench=0\n".utf8)).probeAvailable)
         let absent = DeviceConfig(data: Data("card=0\nsd_error=0\n".utf8))
         precondition(!absent.hasCard && !absent.hadCardError)
 

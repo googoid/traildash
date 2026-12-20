@@ -27,11 +27,11 @@ int main() {
   for (const char* bad : {"speed_correction=nan", "log_interval=inf", "roll_warn=-inf",
                           "speed_correction=9%", "backlight=", "redline=1e500", "log=yes",
                           "odo=", "odo=-2", "odo=nan", "odo=10000000", "odo=17km",
-                          "remote_forward=+xy", "can_listen=0", "air_low=8", "ecoflow_user=42", "unknown=1",
+                          "remote_forward=+xy", "can_listen=0", "can_log=1", "air_low=8", "ecoflow_user=42", "unknown=1",
                           "fuel=other", "missing_equals", "sd_error=0"}) {
     assert(!settings::updateFromPhone((std::string("backlight=42\nodo=100\n") + bad).c_str(), odo));
     assert(odo < 0 && cfg.backlight == brightness && settings::revision() == revision);
-    assert(cfg.canListen && !strcmp(cfg.ecoflowUser, "12345"));
+    assert(cfg.canListen && !cfg.canLog && !strcmp(cfg.ecoflowUser, "12345"));
   }
   assert(!settings::updateFromPhone(("odo=12\nbacklight=5" + std::string(128, ' ')).c_str(), odo));
   assert(odo < 0);
@@ -46,6 +46,12 @@ int main() {
   assert(cfg.airLowPsi == 99 && cfg.airHighPsi == 100);
   settings::apply("air_low=8\nair_high=30.5");
   // air bag calibration: plausible values only, and never from the phone's settings write
+  // the raw bus log is its own switch, off unless asked for, and survives config.txt
+  assert(!Settings{}.canLog && Settings{}.canListen);
+  settings::apply("can_log=maybe");
+  assert(!cfg.canLog);
+  settings::apply("can_log=1");
+  assert(cfg.canLog && cfg.canListen);
   settings::apply("air_zero_left=321.5\nair_gain_right=1.05\nair_ratiometric=0");
   for (const char* bad : {"air_zero_left=259", "air_zero_right=661", "air_zero_left=nan", "air_gain_left=0.8",
                           "air_gain_right=1.2", "air_gain_middle=1", "air_zero_=500", "air_ratiometric=2"})
@@ -63,7 +69,7 @@ int main() {
   assert(cfg.backlight == 62 && cfg.speedCorrPct == -3.2f && !strcmp(cfg.ecoflowUser, "12345"));
   assert(cfg.airLowPsi == 8 && cfg.airHighPsi == 30.5f);
   assert(cfg.airZeroMv[0] == 321.5f && cfg.airZeroMv[1] == 500 && cfg.airGain[0] == 1 && cfg.airGain[1] == 1.05f);
-  assert(!cfg.airRatiometric);
+  assert(!cfg.airRatiometric && cfg.canLog);
   assert(cfg.obdElm && !strcmp(cfg.obdName, "vlink"));   // through config.txt
   settings::formatCompact(text, sizeof text);
   assert(settings::updateFromPhone(text, odo) && odo < 0);

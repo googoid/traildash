@@ -46,6 +46,9 @@ struct Dtcs {
   uint16_t storedCode[DTC_MAX] = {}, pendingCode[DTC_MAX] = {};   // as sent: obdproto::dtcText
 };
 
+// The bench firmware (pio run -e bench) has the diagnostics that transmit: serial 'k', obd_probe.
+bool benchBuild();
+bool probing();   // probe.txt is being written (after begin())
 // Starts the CAN driver (or the ELM adapter search) and a background task. ELM: after
 // ecoflow::begin(), whose scan callback hands the advertisements on.
 void begin();
