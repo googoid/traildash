@@ -15,6 +15,7 @@ struct ServiceForm: View {
     @State private var everyKmText = ""
     @State private var everyMonthsText = ""
     @State private var lastKmText = ""
+    @State private var saveFailure: SaveFailure?
     @State private var lastDateKnown = true
     @State private var lastDate = Date.now
     @State private var confirmDelete = false
@@ -107,12 +108,9 @@ struct ServiceForm: View {
                 }
             }
             .confirmationDialog("Delete this reminder?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    if let item { context.delete(item); try? context.save() }
-                    ServiceReminders.rescheduleAll(in: context)
-                    dismiss()
-                }
+                Button("Delete", role: .destructive, action: delete)
             }
+            .saveFailureAlert($saveFailure, retry: save)
             .sheet(isPresented: $markingDone) {
                 if let item { MarkDoneForm(item: item, currentKm: currentKm) { dismiss() } }
             }
@@ -122,10 +120,17 @@ struct ServiceForm: View {
 
     private var everyKm: Double? { NumberInput.decimal(everyKmText).flatMap { $0 > 0 ? $0 : nil } }
     private var everyMonths: Int? { NumberInput.whole(everyMonthsText).flatMap { $0 > 0 ? $0 : nil } }
-    private var lastKm: Double? { NumberInput.decimal(lastKmText).flatMap { $0 > 0 ? $0 : nil } }
+    /// Done at km 0 counts (TrailDash's odometer starts there); empty = unknown.
+    private var lastKm: Double? { NumberInput.optionalDecimal(lastKmText).value }
+
+    /// Text in a number field that is no number: never saved as "empty".
+    private var malformed: Bool {
+        NumberInput.optionalDecimal(everyKmText).isMalformed || NumberInput.optionalWhole(everyMonthsText).isMalformed
+            || NumberInput.optionalDecimal(lastKmText).isMalformed
+    }
 
     private var valid: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && (everyKm != nil || everyMonths != nil)
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && (everyKm != nil || everyMonths != nil) && !malformed
     }
 
     private func apply(_ p: (name: String, category: ExpenseCategory, km: Int?, months: Int?)) {
@@ -160,8 +165,16 @@ struct ServiceForm: View {
         target.lastDoneDate = lastDateKnown ? lastDate : nil
         ServiceReminders.settle(target, currentKm: currentKm)
         if item == nil { context.insert(target) }
-        try? context.save()
+        if let failed = context.saveOrRollback() { saveFailure = failed; return }   // the form stays open
         ServiceReminders.requestPermission()
+        ServiceReminders.rescheduleAll(in: context)
+        dismiss()
+    }
+
+    private func delete() {
+        guard let item else { return }
+        context.delete(item)
+        if let failed = context.saveOrRollback() { saveFailure = failed; return }
         ServiceReminders.rescheduleAll(in: context)
         dismiss()
     }
@@ -192,6 +205,10 @@ struct MarkDoneForm: View {
     @State private var date = Date.now
     @State private var amdText = ""
     @State private var note = ""
+    @State private var saveFailure: SaveFailure?
+
+    private var km: NumberInput.Typed<Double> { NumberInput.optionalDecimal(kmText) }
+    private var amd: NumberInput.Typed<Int> { NumberInput.optionalWhole(amdText) }
 
     var body: some View {
         NavigationStack {
@@ -225,8 +242,11 @@ struct MarkDoneForm: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done", action: save) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: save).disabled(km.isMalformed || amd.isMalformed)
+                }
             }
+            .saveFailureAlert($saveFailure, retry: save)
             .onAppear {
                 if let km = currentKm { kmText = String(Int(km.rounded())) }
             }
@@ -234,16 +254,17 @@ struct MarkDoneForm: View {
     }
 
     private func save() {
-        let km = NumberInput.decimal(kmText).flatMap { $0 > 0 ? $0 : nil }
+        guard !self.km.isMalformed, !self.amd.isMalformed else { return }
+        let km = self.km.value   // 0 is a reading; empty = unknown
         item.lastDoneKm = km
         item.lastDoneDate = date
         ServiceReminders.settle(item, currentKm: currentKm)
-        if let amd = NumberInput.whole(amdText), amd > 0 {
+        if let amd = self.amd.value, amd > 0 {
             let n = note.trimmingCharacters(in: .whitespacesAndNewlines)
             context.insert(Expense(date: date, odometerKm: km, category: item.category, amountAMD: amd,
                                    note: n.isEmpty ? item.name : "\(item.name): \(n)"))
         }
-        try? context.save()
+        if let failed = context.saveOrRollback() { saveFailure = failed; return }   // the form stays open
         ServiceReminders.rescheduleAll(in: context)
         if let onDone { onDone() } else { dismiss() }
     }

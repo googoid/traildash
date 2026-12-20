@@ -25,6 +25,9 @@ struct FuelStats: Equatable {
     private(set) var totalLitres = 0.0
     /// The latest fill-up's odometer.
     private(set) var lastKm: Double?
+    /// Fill-ups whose odometer is lower than the fill-up before them (by date): a km or a date
+    /// typed wrong. The long-term figures only use the first and the last one's km.
+    private(set) var outOfOrder = 0
 
     init(_ fills: [Fill]) {
         let s = fills.sorted { $0.date < $1.date }
@@ -32,6 +35,7 @@ struct FuelStats: Equatable {
         totalAMD = s.reduce(0) { $0 + $1.amd }
         totalLitres = s.reduce(0) { $0 + $1.litres }
         lastKm = s.last?.km
+        outOfOrder = zip(s, s.dropFirst()).filter { $1.km < $0.km }.count
         guard let first = s.first, let last = s.last, s.count >= 2, last.km > first.km else { return }
         distanceKm = last.km - first.km
         litresBurnt = s.dropFirst().reduce(0) { $0 + $1.litres }
@@ -108,20 +112,73 @@ extension CostStats {
     }
 }
 
-/// Numbers typed on the phone: "52,4" and "52.4" both work, spaces and group separators are ignored.
+/// Numbers typed (or pasted) on the phone. "52,4" and "52.4" both work, spaces and group
+/// separators are fine, and so is a unit after the number ("79 L"). Anything else is no number
+/// at all (nil), never a guess: "1.2.3", "12a5", "-5", or "12.5" where a whole number is asked.
 enum NumberInput {
     static func decimal(_ text: String) -> Double? {
-        var t = text.filter { $0.isNumber || $0 == "." || $0 == "," }
-        // one separator: the decimal one, whichever it is; several: the last one is decimal
-        if let i = t.lastIndex(where: { $0 == "." || $0 == "," }) {
-            let head = t[..<i].filter(\.isNumber)
-            let tail = t[t.index(after: i)...].filter(\.isNumber)
-            t = head + "." + tail
+        guard let digits = numberPart(text) else { return nil }
+        let marks = digits.indices.filter { digits[$0] == "." || digits[$0] == "," }
+        guard let last = marks.last else { return Double(String(digits)) }
+        let kinds = Set(marks.map { digits[$0] })
+        if marks.count > 1 && kinds.count == 1 {   // "1,234,567": all group separators
+            return grouped(digits).map(Double.init)
         }
-        return Double(t)
+        // the last separator is the decimal one; before it, groups of the other kind (or none)
+        let head = Array(digits[..<last]), tail = digits[(last + 1)...]
+        guard tail.allSatisfy(\.isWholeNumber) else { return nil }
+        let whole: String
+        if head.contains(where: { $0 == "." || $0 == "," }) {
+            guard head.allSatisfy({ $0 != digits[last] }), let g = grouped(head) else { return nil }
+            whole = String(g)
+        } else {
+            whole = String(head)
+        }
+        return Double((whole.isEmpty ? "0" : whole) + "." + String(tail))
     }
 
-    static func whole(_ text: String) -> Int? { Int(text.filter(\.isNumber)) }
+    /// A field that may be left empty: empty, a number, or something that isn't one (which
+    /// must not be saved as "no value").
+    enum Typed<T: Equatable>: Equatable {
+        case empty, value(T), malformed
+        var value: T? { if case .value(let v) = self { v } else { nil } }
+        var isMalformed: Bool { self == .malformed }
+    }
+    static func optionalDecimal(_ text: String) -> Typed<Double> {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .empty }
+        return decimal(text).map(Typed.value) ?? .malformed
+    }
+    static func optionalWhole(_ text: String) -> Typed<Int> {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .empty }
+        return whole(text).map(Typed.value) ?? .malformed
+    }
+
+    static func whole(_ text: String) -> Int? {
+        guard let digits = numberPart(text) else { return nil }
+        if digits.allSatisfy(\.isWholeNumber) { return Int(String(digits)) }
+        return grouped(digits)
+    }
+
+    /// The number's characters (ASCII digits, "." and ","), without spaces; nil if there is no
+    /// digit, or anything but a unit of letters follows it.
+    private static func numberPart(_ text: String) -> [Character]? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSpace: (Character) -> Bool = { $0 == " " || $0 == "\u{A0}" || $0 == "\u{202F}" || $0 == "'" || $0 == "\u{2019}" }
+        let isNumeric: (Character) -> Bool = { ($0.isASCII && $0.isWholeNumber) || $0 == "." || $0 == "," }
+        let end = t.firstIndex { !isNumeric($0) && !isSpace($0) } ?? t.endIndex
+        let unit = t[end...]
+        guard unit.allSatisfy({ $0.isLetter || $0 == " " || $0 == "/" }) else { return nil }
+        let digits = t[..<end].filter { !isSpace($0) }
+        return digits.contains(where: \.isWholeNumber) ? Array(digits) : nil
+    }
+
+    /// "12,500" or "1.234.567": one kind of separator, three digits after each, one to three before.
+    private static func grouped(_ digits: [Character]) -> Int? {
+        let parts = String(digits).split(omittingEmptySubsequences: false) { $0 == "." || $0 == "," }
+        guard Set(digits.filter { $0 == "." || $0 == "," }).count == 1, let first = parts.first,
+              (1...3).contains(first.count), parts.dropFirst().allSatisfy({ $0.count == 3 }) else { return nil }
+        return Int(parts.joined())
+    }
 }
 
 enum Fmt {

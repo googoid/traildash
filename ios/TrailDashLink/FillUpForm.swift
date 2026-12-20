@@ -25,6 +25,7 @@ struct FillUpForm: View {
     @State private var coordinate: CLLocationCoordinate2D?
     @State private var accuracy: Double?
     @State private var locationRemoved = false
+    @State private var saveFailure: SaveFailure?
     @StateObject private var locator = StationLocator()
     @FocusState private var focus: Field?
 
@@ -52,6 +53,9 @@ struct FillUpForm: View {
                     if let l = litres, let a = amd, l > 0 {
                         LabeledContent("Price per Litre", value: Fmt.amd(Double(a) / l, digits: 1))
                     }
+                    if (!litresText.isEmpty && litres == nil) || (!amdText.isEmpty && amd == nil) {
+                        warning("Not a number.")
+                    }
                     if let l = litres, l > 120 {
                         warning("More than an LPG tank usually holds. Check the litres.")
                     }
@@ -69,12 +73,18 @@ struct FillUpForm: View {
                             Text("km").foregroundStyle(.secondary)
                         }
                     }
+                    if !kmText.isEmpty && km == nil {
+                        warning("Not a number.")
+                    }
                     if let k = km, let p = previous {
                         if k < p.odometerKm {
                             warning("Lower than the fill-up before (\(Fmt.km(p.odometerKm))).")
                         } else if k - p.odometerKm > 1500 {
                             warning("\(Fmt.km(k - p.odometerKm)) since the fill-up before. Check the km.")
                         }
+                    }
+                    if let k = km, let n = next, k > n.odometerKm {
+                        warning("Higher than the fill-up after (\(Fmt.km(n.odometerKm))).")
                     }
                     DatePicker("Date", selection: $date)
                 } footer: {
@@ -100,11 +110,9 @@ struct FillUpForm: View {
                 }
             }
             .confirmationDialog("Delete this fill-up?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    if let fill { context.delete(fill); try? context.save() }
-                    dismiss()
-                }
+                Button("Delete", role: .destructive, action: delete)
             }
+            .saveFailureAlert($saveFailure, retry: save)
             .onAppear(perform: load)
             .onDisappear { locator.stop() }
             .onChange(of: kmText) { _, _ in if focus == .km { kmFromDash = false } }
@@ -206,12 +214,17 @@ struct FillUpForm: View {
 
     private var valid: Bool {
         guard let l = litres, let a = amd, let k = km else { return false }
-        return l > 0 && a > 0 && k > 0
+        return l > 0 && a > 0 && k >= 0   // TrailDash's odometer starts at 0: a fine first fill-up
     }
 
     /// The fill-up before this one (by date).
     private var previous: FillUp? {
         fills.first { $0.date < date && $0.persistentModelID != fill?.persistentModelID }
+    }
+
+    /// The fill-up after this one (by date), when an older one is edited or added late.
+    private var next: FillUp? {
+        fills.last { $0.date > date && $0.persistentModelID != fill?.persistentModelID }
     }
 
     private var kmFooter: String {
@@ -261,7 +274,14 @@ struct FillUpForm: View {
                                   station: station.trimmingCharacters(in: .whitespaces),
                                   latitude: coordinate?.latitude, longitude: coordinate?.longitude))
         }
-        try? context.save()
+        if let failed = context.saveOrRollback() { saveFailure = failed; return }   // the form stays open
+        dismiss()
+    }
+
+    private func delete() {
+        guard let fill else { return }
+        context.delete(fill)
+        if let failed = context.saveOrRollback() { saveFailure = failed; return }
         dismiss()
     }
 

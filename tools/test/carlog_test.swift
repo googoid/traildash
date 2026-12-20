@@ -49,6 +49,20 @@ struct CarLogTest {
                               Fill(date: day(2026, 1, 2), km: 2000, litres: 60, amd: 1)])
         precondition(same.distanceKm == nil)
 
+        // an odometer starting at zero is a baseline like any other
+        let fresh = FuelStats([Fill(date: day(2026, 1, 1), km: 0, litres: 60, amd: 1),
+                               Fill(date: day(2026, 1, 9), km: 400, litres: 100, amd: 1)])
+        precondition(fresh.distanceKm == 400 && near(fresh.litresPer100km, 25) && fresh.outOfOrder == 0)
+        // km that go down between two fill-ups are counted, wherever they are in the log
+        precondition(s.outOfOrder == 0 && none.outOfOrder == 0 && one.outOfOrder == 0)
+        precondition(back.outOfOrder == 1 && same.outOfOrder == 0)
+        let typo = FuelStats([Fill(date: day(2026, 1, 1), km: 1000, litres: 60, amd: 1),
+                              Fill(date: day(2026, 1, 5), km: 14000, litres: 50, amd: 1),   // 1400 typed with a zero too many
+                              Fill(date: day(2026, 1, 9), km: 1800, litres: 50, amd: 1),
+                              Fill(date: day(2026, 1, 12), km: 1700, litres: 50, amd: 1),
+                              Fill(date: day(2026, 1, 20), km: 2200, litres: 50, amd: 1)])
+        precondition(typo.outOfOrder == 2 && typo.distanceKm == 1200)
+
         // a free fill-up (no litres logged) has no price
         precondition(FuelStats([Fill(date: day(2026, 1, 1), km: 1, litres: 0, amd: 0)]).averagePrice == nil)
 
@@ -82,6 +96,34 @@ struct CarLogTest {
         precondition(NumberInput.decimal("") == nil && NumberInput.decimal("abc") == nil)
         precondition(NumberInput.whole("12 500") == 12500 && NumberInput.whole("12,500 AMD") == 12500)
         precondition(NumberInput.whole("") == nil && NumberInput.whole("-") == nil)
+        // an optional field: empty, a number (zero too), or not a number, which is not "empty"
+        precondition(NumberInput.optionalDecimal("") == .empty && NumberInput.optionalDecimal("  ") == .empty)
+        precondition(NumberInput.optionalDecimal("0") == .value(0) && NumberInput.optionalDecimal("0").value == 0)
+        precondition(NumberInput.optionalDecimal("12x3") == .malformed && NumberInput.optionalDecimal("12x3").value == nil)
+        precondition(NumberInput.optionalWhole("") == .empty && NumberInput.optionalWhole("7") == .value(7))
+        precondition(NumberInput.optionalWhole("7.5").isMalformed && !NumberInput.optionalWhole("").isMalformed)
+        // where the log is kept: a notice only when it stays on this phone
+        precondition(CarLogStorage.resolve(cloudStoreOpened: true, signedIn: true) == .iCloud)
+        precondition(CarLogStorage.resolve(cloudStoreOpened: true, signedIn: nil) == .iCloud)   // iCloud didn't say
+        precondition(CarLogStorage.resolve(cloudStoreOpened: true, signedIn: false) == .signedOut)
+        precondition(CarLogStorage.resolve(cloudStoreOpened: false, signedIn: true) == .localOnly)
+        precondition(CarLogStorage.iCloud.notice == nil && CarLogStorage.memory.notice == nil)
+        precondition(CarLogStorage.signedOut.notice != nil && CarLogStorage.localOnly.notice != nil)
+        // a zero is a number (TrailDash's odometer starts there)
+        precondition(NumberInput.decimal("0") == 0 && NumberInput.whole("0") == 0 && NumberInput.decimal("0,0") == 0)
+        precondition(NumberInput.decimal(" 248 890 km ") == 248890 && NumberInput.decimal("52.") == 52)
+        precondition(NumberInput.decimal("1,234,567") == 1234567 && NumberInput.decimal("1.234.567,25") == 1234567.25)
+        precondition(NumberInput.decimal("6.5 L/100") == nil)   // digits after the unit
+        // what isn't a number is refused, not read as some other number
+        for bad in ["1.2.3", "12a5", "-5", "5-", "+5", "1,2,3", "1,23,4.5", "1.234.5", "1,234,5", ".", ",", " ", "L", "5 6x7",
+                    "1e3", "12:30", "٣", "1..5", "1,.5"] {
+            precondition(NumberInput.decimal(bad) == nil, "decimal accepted \(bad)")
+        }
+        precondition(NumberInput.whole("1 234 567") == 1234567 && NumberInput.whole("1.234.567") == 1234567)
+        precondition(NumberInput.whole("12'500") == 12500 && NumberInput.whole("0012") == 12)
+        for bad in ["12.5", "12,5", "1,2", "12a5", "-12", "1,2345", "12 AMD 5", "1.234,567", ""] {
+            precondition(NumberInput.whole(bad) == nil, "whole accepted \(bad)")
+        }
     }
 
     static func csv() {

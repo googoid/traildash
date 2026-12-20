@@ -15,6 +15,7 @@ struct ExpenseForm: View {
     @State private var date = Date.now
     @State private var note = ""
     @State private var confirmDelete = false
+    @State private var saveFailure: SaveFailure?
     @FocusState private var focus: Field?
 
     private enum Field { case amd, km }
@@ -52,7 +53,8 @@ struct ExpenseForm: View {
                         }
                     }
                 } footer: {
-                    Text("TrailDash's odometer, if it matters (a service, a repair).")
+                    Text(km.isMalformed ? "The odometer isn't a number: correct it or leave it empty."
+                         : "TrailDash's odometer, if it matters (a service, a repair).")
                 }
 
                 if expense != nil {
@@ -66,21 +68,21 @@ struct ExpenseForm: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save).disabled(amd == nil || amd! <= 0)
+                    Button("Save", action: save).disabled(!valid)
                 }
             }
             .confirmationDialog("Delete this cost?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    if let expense { context.delete(expense); try? context.save() }
-                    dismiss()
-                }
+                Button("Delete", role: .destructive, action: delete)
             }
+            .saveFailureAlert($saveFailure, retry: save)
             .onAppear(perform: load)
         }
     }
 
     private var amd: Int? { NumberInput.whole(amdText) }
-    private var km: Double? { NumberInput.decimal(kmText) }
+    /// Optional, and 0 is a reading like any other; text that is no number blocks the save.
+    private var km: NumberInput.Typed<Double> { NumberInput.optionalDecimal(kmText) }
+    private var valid: Bool { (amd ?? 0) > 0 && !km.isMalformed }
 
     private func load() {
         if let expense {
@@ -96,8 +98,8 @@ struct ExpenseForm: View {
     }
 
     private func save() {
-        guard let a = amd, a > 0 else { return }
-        let k = km.flatMap { $0 > 0 ? $0 : nil }
+        guard valid, let a = amd else { return }
+        let k = km.value
         let n = note.trimmingCharacters(in: .whitespacesAndNewlines)
         if let expense {
             expense.category = category
@@ -108,7 +110,14 @@ struct ExpenseForm: View {
         } else {
             context.insert(Expense(date: date, odometerKm: k, category: category, amountAMD: a, note: n))
         }
-        try? context.save()
+        if let failed = context.saveOrRollback() { saveFailure = failed; return }   // the form stays open
+        dismiss()
+    }
+
+    private func delete() {
+        guard let expense else { return }
+        context.delete(expense)
+        if let failed = context.saveOrRollback() { saveFailure = failed; return }
         dismiss()
     }
 }

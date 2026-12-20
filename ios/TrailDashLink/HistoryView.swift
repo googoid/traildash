@@ -74,6 +74,7 @@ struct HistoryView: View {
     @State private var filter = Filter.all
     @State private var editingFill: FillUp?
     @State private var editingCost: Expense?
+    @State private var saveFailure: SaveFailure?
 
     var body: some View {
         List {
@@ -98,7 +99,7 @@ struct HistoryView: View {
                     }
                     .onDelete { offsets in
                         for i in offsets { delete(month.entries[i]) }
-                        try? context.save()
+                        saveFailure = context.saveOrRollback()   // on failure the rows come back
                     }
                 } header: {
                     HStack {
@@ -121,6 +122,12 @@ struct HistoryView: View {
         }
         .sheet(item: $editingFill) { FillUpForm(fill: $0) }
         .sheet(item: $editingCost) { ExpenseForm(expense: $0) }
+        .alert("Couldn't Delete", isPresented: Binding(get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }),
+               presenting: saveFailure) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { f in
+            Text("\(f.message)\n\nNothing was deleted.")
+        }
     }
 
     private var months: [Month] {
@@ -198,7 +205,7 @@ struct FillUpRow: View {
 
     private var details: String {
         var parts = [Fmt.km(fill.odometerKm)]
-        if let d = kmSincePrevious { parts.append("+" + Fmt.km(d)) }
+        if let d = kmSincePrevious { parts.append(d < 0 ? "⚠ " + Fmt.km(-d) + " less than the fill-up before" : "+" + Fmt.km(d)) }
         if let p = fill.pricePerLitre { parts.append(Fmt.amd(p, digits: 0) + "/L") }
         return parts.joined(separator: " · ")
     }

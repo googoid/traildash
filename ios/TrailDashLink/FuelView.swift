@@ -50,6 +50,8 @@ struct FuelView: View {
                     }
                 }
 
+                CarLogStorageNotice()
+
                 if fills.isEmpty {
                     ContentUnavailableView("No Fill-ups Yet", systemImage: "fuelpump",
                                            description: Text("Log each LPG fill-up: litres and the total paid. The km come from TrailDash."))
@@ -120,7 +122,10 @@ struct FuelView: View {
         } header: {
             Text("LPG")
         } footer: {
-            if let d = s.distanceKm {
+            if s.outOfOrder > 0 {
+                Text("\(s.outOfOrder == 1 ? "One fill-up has" : "\(s.outOfOrder) fill-ups have") a lower odometer than the fill-up before: check the km and dates in the history, the figures here may be off.")
+                    .foregroundStyle(.orange)
+            } else if let d = s.distanceKm {
                 Text("Over \(Fmt.km(d)) and \(s.fillCount) fill-ups. The pumps don't stop at the same level every time, so only the long-term figure is reliable; the first fill-up is the starting point.")
             }
         }

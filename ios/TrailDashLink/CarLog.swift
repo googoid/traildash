@@ -139,8 +139,33 @@ final class ServiceItem {
     }
 }
 
+/// Where the log is kept. Entries are saved on the phone in every case; the question is
+/// whether they also reach iCloud (and the user's other devices, and a new phone).
+enum CarLogStorage: Equatable {
+    case iCloud      // synced, or will be once the phone is online
+    case signedOut   // nobody is signed in to iCloud: on this phone only until someone is
+    case localOnly   // the iCloud store couldn't be opened: on this phone only
+    case memory      // demo data, gone when the app closes
+
+    /// signedIn nil: iCloud didn't say (offline, or asked too early) - no notice for that.
+    static func resolve(cloudStoreOpened: Bool, signedIn: Bool?) -> CarLogStorage {
+        if !cloudStoreOpened { return .localOnly }
+        return signedIn == false ? .signedOut : .iCloud
+    }
+
+    var notice: String? {
+        switch self {
+        case .iCloud, .memory: nil
+        case .signedOut: "Not signed in to iCloud: the log is kept on this phone only. Sign in under Settings and it syncs."
+        case .localOnly: "iCloud sync isn't available in this build: the log is kept on this phone only."
+        }
+    }
+}
+
 enum CarLog {
     static let models: [any PersistentModel.Type] = [FillUp.self, Expense.self, ServiceItem.self]
+    /// How makeContainer() opened the store (CarLogStatus adds whether iCloud has a user).
+    private(set) static var storage = CarLogStorage.iCloud
 
     /// The km "now": TrailDash's odometer as last read, or the latest fill-up's if that's later
     /// (typed in by hand). Fills are newest first.
@@ -154,12 +179,14 @@ enum CarLog {
     static func makeContainer(inMemory: Bool = false) -> ModelContainer {
         let schema = Schema(models)
         if inMemory {
+            storage = .memory
             return try! ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         }
         do {
             return try ModelContainer(for: schema, configurations: ModelConfiguration(cloudKitDatabase: .automatic))
         } catch {
             print("[carlog] iCloud store failed (\(error)); using a local store")
+            storage = .localOnly
         }
         do {
             return try ModelContainer(for: schema, configurations: ModelConfiguration(cloudKitDatabase: .none))

@@ -107,9 +107,13 @@ its tests and the updated checklist. Explain why the change is needed.
 
 - [x] Test consumption and costs over a known set of fills, typed numbers, the CSV
   export and service due dates on the host (`tools/test/carlog_test.swift`).
-- [ ] Keep forms open on save failure, show local-only storage status and offer
-  retry. Accept a zero baseline, reject malformed numbers and flag inconsistent
-  odometer sequences.
+- [x] Keep forms open on save failure and offer retry (the failed change is rolled
+  back, what was typed stays). Show a notice on the Fuel tab when the log is kept
+  on the phone only (no iCloud store, or nobody signed in). Accept an odometer of
+  zero as a baseline, refuse text that is no number (also in optional fields,
+  where it was saved as "empty"), and flag odometers that go down between
+  fill-ups in the form, the history and the long-term figures. Host tests cover
+  the numbers, the sequences and the storage notice; a failing save needs the phone.
 - [ ] Refresh odometer independently of GPS, skip startup placeholders and associate
   cached readings with the device. Test denied location and reconnects.
 - [ ] Preserve reminders after fetch errors and record notification success only
