@@ -18,8 +18,9 @@ plastic under the heads, so the 8 mm screws go 4 mm into the body.
 Coordinates: x along the valve axis, x = 0 at the coil's top face (hex nut at x < 0), the
 body's bottom face at x = WX0; y across, z = 0 at the bottom, valve axis at ZA.
 
-Print it base down, as the STL is, no supports: the round top of the wall would overhang
-if printed on its side. The R8 fillets on both sides of the wall carry it across the layers.
+Print it lying on its side (the STL is turned that way), so the layers run around the
+L and its fillets and the wall can't snap off along a layer line. Supports under the
+lower quarter of the wall's round top, which overhangs near the bed.
 
 Run:  python valve_mount.py   -> valve_mount.stl, valve_mount.step (with the valve), and
       a fit check
@@ -171,7 +172,8 @@ if __name__ == "__main__":
     m = mocks()
     if not check(parts, m):
         raise SystemExit(1)
-    cq.exporters.export(parts["bracket"], os.path.join(out, "valve_mount.stl"), tolerance=0.02, angularTolerance=0.1)
+    flat = parts["bracket"].rotate((0, 0, 0), (1, 0, 0), 90).translate((0, 0, PLATE_HW))
+    cq.exporters.export(flat, os.path.join(out, "valve_mount.stl"), tolerance=0.02, angularTolerance=0.1)
     asm = cq.Assembly()
     for name, part in {**parts, "valve": m["valve"]}.items():
         asm.add(part, name=name)
