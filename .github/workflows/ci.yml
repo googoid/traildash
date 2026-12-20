@@ -1,0 +1,70 @@
+# Everything that can be checked without the hardware. Each job runs the same command as on a
+# developer's machine (README.md, "Checks"), so a failure here can be reproduced locally.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Host tests, previews, iOS app
+    runs-on: macos-latest   # Swift tests need SwiftData/CryptoKit, the preview comparison needs sips
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests (C++ and Swift)
+        run: tools/test/run.sh
+      - name: Screen previews match the checked-in pictures
+        run: tools/preview/check.sh
+      - name: iOS app (unsigned, simulator)
+        run: >
+          xcodebuild -project ios/TrailDashLink.xcodeproj -scheme TrailDashLink
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build
+
+  firmware:
+    name: Firmware (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: display, args: "-e ws-s3-lcd-2_8c" }
+          - { name: display bench, args: "-e bench" }
+          - { name: remote IMU, args: "-d remote" }
+          - { name: air pressure, args: "-d air" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ hashFiles('platformio.ini', 'remote/platformio.ini', 'air/platformio.ini') }}
+      - run: pip install platformio
+      - run: pio run ${{ matrix.args }}
+
+  cad:
+    name: Enclosure CAD
+    runs-on: macos-latest   # the pinned requirements.txt was compiled on an Apple silicon Mac
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true   # the STL files, or check.py reads text pointers
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Environment as in README, "Enclosure CAD tools"
+        run: |
+          python -m venv enclosure/.venv
+          enclosure/.venv/bin/pip install -r enclosure/requirements.txt
+      - name: Valid solids, no interference, closed meshes
+        run: cd enclosure && .venv/bin/python check.py

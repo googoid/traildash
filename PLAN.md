@@ -141,8 +141,14 @@ its tests and the updated checklist. Explain why the change is needed.
 - [x] Render all 30 previews using the firmware's 16-row strips, including the
   unreadable power unit. Run `tools/preview/check.sh` to verify the set and,
   on macOS, compare its pixels against the checked-in PNGs.
-- [ ] Run host tests, all three PlatformIO builds, unsigned iOS build, previews
+- [x] Run host tests, all three PlatformIO builds, unsigned iOS build, previews
   and Swift tests in CI. Fail CAD checks on interference or invalid solids.
+  `.github/workflows/ci.yml` runs the commands of README "Checks" (the bench
+  firmware too); `enclosure/check.py` fails on an invalid or split solid, an
+  overlap, a broken fit rule or an open STL. Each command passes locally; the
+  workflow itself has not run yet (it does on the first push). A stale
+  `preview/splash.png` that no screen renders was removed, the preview check
+  failed on it.
 - [ ] Update documentation for actual screen layouts, filter behavior, supported
   CAN modes and troubleshooting. Separate GPS source from CAN status on screen.
 - [ ] After the reliability work, prioritize first-run guidance, configurable screens,

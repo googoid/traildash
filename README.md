@@ -441,6 +441,24 @@ The picture at the top of this page is made from those renders:
 
 Fonts: Roboto / Roboto Condensed (Apache 2.0), regenerated with `swift tools/gen_fonts.swift > src/fonts_data.h`.
 
+## Checks
+
+Everything that needs no hardware, also run for every push and pull request
+(`.github/workflows/ci.yml`):
+
+| What | Command |
+|---|---|
+| Host tests (C++, and Swift on a Mac) | `tools/test/run.sh` |
+| Screen previews against the checked-in PNGs | `tools/preview/check.sh` |
+| Display firmware, car and bench | `pio run -e ws-s3-lcd-2_8c -e bench` |
+| Remote IMU and air pressure firmware | `pio run -d remote`, `pio run -d air` |
+| iPhone app, unsigned | `xcodebuild -project ios/TrailDashLink.xcodeproj -scheme TrailDashLink -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build` |
+| Enclosure parts | `cd enclosure && .venv/bin/python check.py` |
+
+`check.py` builds every printed part without writing files and fails if a part is not one valid
+solid, if two parts (or a part and the hardware it holds) overlap, if a fit rule of its script is
+broken, or if a checked-in STL is not a closed mesh.
+
 ## Contributing
 
 Issues and pull requests are welcome — especially OBD data from other vehicles (the
@@ -476,7 +494,8 @@ uv pip sync --python .venv requirements.txt
 ```
 
 Then `.venv/bin/python enclosure_open.py`, `.venv/bin/python cluster_insert.py` and
-`.venv/bin/python air_box.py` rebuild the STEP/STL files.
+`.venv/bin/python air_box.py` rebuild the STEP/STL files, and `.venv/bin/python check.py` checks
+all parts ("Checks" above).
 To add a package, put it in `requirements.in`, run
 `uv pip compile --python-version 3.11 requirements.in -o requirements.txt` and sync again.
 
