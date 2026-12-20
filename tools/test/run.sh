@@ -41,6 +41,8 @@ c++ -std=c++17 -O2 -Wall -Isrc src/obd_proto.cpp tools/test/obd_test.cpp -o .pio
 #   TRAILDASH_CAN_CAPTURE=/path/to/can.txt tools/test/run.sh
 tools/replay/build.sh >/dev/null
 .pio/test/can_replay tools/test/data/can_sample.txt 2>/dev/null | cmp - tools/test/data/can_sample.csv
+# the same over parts of a log recorded in the car (every lever position and gear, three power-ups)
+.pio/test/can_replay tools/test/data/can_drive.txt 2>/dev/null | cmp - tools/test/data/can_drive.csv
 for bad in '1.0 3D0 9 00' '1.0 3D 1 00' '1.0 3D0 2 00' '1.0 3D0 1 0G' 'x 3D0 1 00' '1.0 3D0 1 00 11'; do
   if printf '0.5 3D0 1 00\n%s\n' "$bad" | .pio/test/can_replay /dev/stdin >/dev/null 2>&1; then
     echo "can_replay accepted: $bad" >&2; exit 1

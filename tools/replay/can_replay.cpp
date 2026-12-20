@@ -26,7 +26,11 @@ int main(int argc, char** argv) {
   while (fgets(line, sizeof line, f)) {
     cantext::Frame fr;
     const cantext::Line kind = cantext::parse(line, fr);
-    if (kind == cantext::COMMENT) continue;
+    if (kind == cantext::COMMENT) {
+      // a new power-up: the clock starts again and nothing is known yet, as on the device
+      if (strstr(line, "power-up")) { speed = rpm = -1; selector = 0; gear = 0; lastSpeedAt = -1; }
+      continue;
+    }
     if (kind == cantext::MALFORMED) { malformed++; continue; }
     frames++;
     if (fr.extended) continue;

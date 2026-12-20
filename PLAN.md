@@ -90,11 +90,17 @@ its tests and the updated checklist. Explain why the change is needed.
   4Runner's PID list and the recorded lever values, short, foreign and lost frames,
   endless "response pending". Count requests and receive-queue losses (serial `n`,
   `obd.txt`). The log buffers are rings read outside the critical section.
-- [ ] Replay a raw `probe.txt` / `can.txt` capture from the car through the OBD
-  tests (none is in the repository; the tests use the values written down from it).
-  Ready for it: `tools/replay/can_replay.cpp` runs the firmware's decoding over a
-  `can.txt`, tested on a hand-made sample; `TRAILDASH_CAN_CAPTURE=<file>
-  tools/test/run.sh` replays a real one. Still needed: the capture from the card.
+- [x] Replay a raw `probe.txt` / `can.txt` capture from the car through the OBD
+  tests. `tools/replay/can_replay.cpp` runs the firmware's decoding over a
+  `can.txt`. A listen-only log of five drives (1.68 million frames) went through
+  it: no malformed line, no speed or rpm frame left undecoded, every lever
+  position seen except L, each gear with its own rpm-per-km/h ratio. 5 s around
+  the first appearance of each lever position and gear are in
+  `tools/test/data/can_drive.txt` with the values they give; the whole log is
+  not in the repository (`TRAILDASH_CAN_CAPTURE=<file> tools/test/run.sh`
+  replays one). The replay starts fresh at each power-up line. Not replayed:
+  a `probe.txt` (mode-21 replies), and the distance was not compared with the
+  trip counters.
 - [x] Handle failed task, display and buffer initialization (`health.h`): the rest
   starts anyway; without a display the render task is not started and the buzzer
   chirps three times; a missing part stays on the screen; without the sensor task
