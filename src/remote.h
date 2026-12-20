@@ -10,6 +10,7 @@
 namespace remote {
 
 bool begin();                                     // allocate the queue (PSRAM)
+bool ready();                                     // it worked
 
 // BLE host task (ble.cpp)
 void onPacket(const uint8_t* p, size_t n, uint16_t conn);

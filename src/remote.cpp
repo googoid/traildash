@@ -26,6 +26,8 @@ bool begin() {
   return q != nullptr;
 }
 
+bool ready() { return q != nullptr; }
+
 void onPacket(const uint8_t* p, size_t n, uint16_t c) {
   if (!q || n < IMU_LINK_HDR || p[0] != IMU_LINK_VERSION) return;
   int cnt = p[1];

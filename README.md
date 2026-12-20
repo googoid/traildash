@@ -385,7 +385,10 @@ Without a card reader, over USB serial: `s` lists the files, `o` prints the end 
 `b` the end of `probe.txt` (`b500` = its last 500 KB),
 `c21` prints drive log 21, `v` prints the current screen, trips, fuel and comparison totals.
 `t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `a` the air bag sensors, `y` the boot timing, `u<digits>` sets `ecoflow_user`,
-`w` opens pairing for a minute, `W` forgets the pairing.
+`w` opens pairing for a minute, `W` forgets the pairing. `m` prints the memory and the margins
+(`src/health.h`): unused stack of each task, least internal DMA memory free, the longest sensor
+tick, frame and SD pass, and what was lost (IMU samples, CAN frames, log lines). The same line
+goes to `obd.txt` whenever one of them got worse, and so does anything that failed at start-up.
 
 The firmware reports the git revision it was built from (`3016e4e`, or `3016e4e-dirty` with uncommitted
 changes): in the first serial line after power-up, at each power-up in `/incl/obd.txt`, and at the
@@ -429,7 +432,7 @@ tools/preview/build.sh     # renders all screens to preview/*.png
 ```
 
 `tools/preview/check.sh` renders them into a temporary directory and compares the pixels with the
-checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, the vehicle state, tilt, the IMU recording and
+checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, the vehicle state, start-up failures and margins, tilt, the IMU recording and
 controls, air pressure, trips and fuel, OBD replies, pairing, the EcoFlow frames, and the app's status, pairing
 and car log logic (Swift, macOS).
 

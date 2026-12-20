@@ -95,8 +95,13 @@ its tests and the updated checklist. Explain why the change is needed.
   Ready for it: `tools/replay/can_replay.cpp` runs the firmware's decoding over a
   `can.txt`, tested on a hand-made sample; `TRAILDASH_CAN_CAPTURE=<file>
   tools/test/run.sh` replays a real one. Still needed: the capture from the card.
-- [ ] Handle failed task, display and buffer initialization. Record DMA headroom,
-  task stack margins, queue overflow and SD latency under simultaneous load.
+- [x] Handle failed task, display and buffer initialization (`health.h`): the rest
+  starts anyway; without a display the render task is not started and the buzzer
+  chirps three times; a missing part stays on the screen; without the sensor task
+  the device restarts. Failures go to serial and `obd.txt`. DMA headroom, stack
+  margins, the longest sensor tick, frame and SD pass, and lost samples, frames
+  and log lines are sampled every 2 s: serial `m`, and a line in `obd.txt` when one
+  got worse. Reading them under simultaneous load is a device check (below).
 
 ## 4. Make the iPhone log dependable
 

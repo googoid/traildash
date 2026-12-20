@@ -103,6 +103,15 @@ static uint32_t rxLost = 0;   // rx_missed + rx_overrun as last reported
 
 static TextRing probeRing, canRing;
 
+static TaskHandle_t taskHandle = nullptr;
+static bool canUp = false;   // the CAN driver is installed (not with the ELM adapter, not after a failed start)
+uint32_t stackFree() { return taskHandle ? (uint32_t)uxTaskGetStackHighWaterMark(taskHandle) : UINT32_MAX; }
+uint32_t framesLost() {
+  twai_status_info_t s = {};
+  return canUp && twai_get_status_info(&s) == ESP_OK ? s.rx_missed_count + s.rx_overrun_count : 0;
+}
+uint32_t linesDropped() { return logRing.dropped() + probeRing.dropped() + canRing.dropped(); }
+
 void printStatus() {
   twai_status_info_t s = {};
   esp_err_t e = twai_get_status_info(&s);
@@ -1054,7 +1063,7 @@ static void task(void*) {
 
 // Stack in PSRAM (internal RAM is short). The task does no flash access itself; while the
 // display pauses for a flash write (no SD card) it is simply not scheduled.
-void begin() {
+bool begin() {
   const auto psram = [](size_t n) { return (char*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
   logRing.init(psram(LOG_BUF), LOG_BUF);
   elm = cfg.obdElm;
@@ -1070,9 +1079,14 @@ void begin() {
     olog("[obd] OBD through a Bluetooth ELM327 adapter (obd_elm = 1), CAN transceiver unused\n");
   } else {
     if (plan.rawLog) canRing.init(psram(CAN_BUF), CAN_BUF);
-    if (!canBegin()) { setState(OBD_CAN_FAILED); return; }
+    if (!canBegin()) { setState(OBD_CAN_FAILED); return true; }   // its own state on the screen
+    canUp = true;
   }
-  xTaskCreatePinnedToCoreWithCaps(task, "obd", 6144, nullptr, 2, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (xTaskCreatePinnedToCoreWithCaps(task, "obd", 6144, nullptr, 2, &taskHandle, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
+    return true;
+  taskHandle = nullptr;
+  setState(OBD_CAN_FAILED);
+  return false;
 }
 
 }  // namespace obd

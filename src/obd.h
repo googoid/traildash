@@ -49,9 +49,15 @@ struct Dtcs {
 // The bench firmware (pio run -e bench) has the diagnostics that transmit: serial 'k', obd_probe.
 bool benchBuild();
 bool probing();   // probe.txt is being written (after begin())
+// For health.h: bytes of the task's stack never used (UINT32_MAX = no task), CAN frames the
+// driver had no room for, log lines that didn't fit their buffers.
+uint32_t stackFree();
+uint32_t framesLost();
+uint32_t linesDropped();
+// False: the background task couldn't be created (nothing is read from the car).
 // Starts the CAN driver (or the ELM adapter search) and a background task. ELM: after
 // ecoflow::begin(), whose scan callback hands the advertisements on.
-void begin();
+bool begin();
 Data latest();
 Dtcs dtcs();
 void requestDtcs();   // read them on the next round (while OBD_LIVE)

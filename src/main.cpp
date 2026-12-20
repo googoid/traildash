@@ -23,6 +23,7 @@
 #include "tilt.h"
 #include "ui.h"
 #include "gfx.h"
+#include "health.h"
 #include "imu_log.h"
 #include "ble.h"
 #include "obd.h"
@@ -45,6 +46,13 @@
 // every tick; every other task reads `vehicle`. setup() fills `vs` before the tasks start.
 static Vehicle vs;
 static Published<Vehicle> vehicle;
+
+// Start-up failures and running margins (health.h). `boot` is filled by setup() before the
+// tasks read it; the three times are each written by their own task.
+static health::Boot boot;
+static TaskHandle_t taskHandle[health::TASK_COUNT] = {};
+static std::atomic<uint32_t> sensorTickMaxUs{0}, frameMaxMs{0}, sdLoopMaxMs{0};
+static void raise(std::atomic<uint32_t>& max, uint32_t v) { if (v > max.load(std::memory_order_relaxed)) max = v; }
 
 // Switches and counters that tasks hand each other one at a time.
 struct Shared {
@@ -112,6 +120,28 @@ static size_t takeImu(char* out, size_t size) {   // SD task; the copy runs with
   imuRing.end(n);
   portEXIT_CRITICAL(&imuMux);
   return n;
+}
+
+// The margins as they are now (any task: serial 'm', and the SD task for obd.txt).
+static health::Margins sampleMargins() {
+  health::Margins m;
+  for (int t = 0; t < health::TASK_COUNT; t++)
+    if (taskHandle[t]) m.stackFree[t] = (uint32_t)uxTaskGetStackHighWaterMark(taskHandle[t]);
+  m.stackFree[health::T_OBD] = obd::stackFree();
+  m.dmaFreeMin = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+  m.dmaLargest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+  m.sensorTickMaxUs = sensorTickMaxUs;
+  m.frameMaxMs = frameMaxMs;
+  m.sdLoopMaxMs = sdLoopMaxMs;
+  const remote::Stats rs = remote::stats();
+  m.imuLost = rs.lost;
+  m.imuOverflow = rs.overflow;
+  m.canRxLost = obd::framesLost();
+  portENTER_CRITICAL(&imuMux);
+  const uint32_t imuRecords = imuDroppedTotal;
+  portEXIT_CRITICAL(&imuMux);
+  m.logDropped = obd::linesDropped() + imuRecords;
+  return m;
 }
 
 static void resetPeaks() {
@@ -213,9 +243,8 @@ static void sensorTask(void*) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(4));   // 250 Hz
     esp_task_wdt_reset();
     uint32_t nowUs = micros();
-    float dt = (nowUs - lastUs) * 1e-6f;
+    if (n) raise(sensorTickMaxUs, nowUs - lastUs);   // 4000 when on time
     lastUs = nowUs;
-    if (dt > 0.05f) dt = 0.05f;
 
     // ---- remote IMU: back after a gap -> re-seed (it may have been moved or restarted)
     const remote::Batch samples = remote::take(batch, MAX_BATCH);
@@ -500,13 +529,21 @@ static void consoleTask(void*) {
         snprintf(name, sizeof name, "logs/%05ld.csv", Serial.parseInt());
         storage::printFile(name, 256 * 1024);
       }
-      else if (c == 'm')
+      else if (c == 'm') {
+        char line[400];
+        sampleMargins().format(line, sizeof line);
+        Serial.print(line);
+        if (boot.any()) {
+          boot.describe(line, sizeof line);
+          Serial.printf("[boot] FAILED at start-up: %s\n", line);
+        }
         Serial.printf("[mem] internal free %u KB (largest %u KB), DMA free %u KB (largest %u KB), PSRAM %u KB\n",
                       (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                       (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
                       (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
                       (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
                       (unsigned)(ESP.getFreePsram() / 1024));
+      }
     }
   }
 }
@@ -554,14 +591,18 @@ static void renderTask(void*) {
   uint32_t last = micros();
   const uint32_t bootMs = millis();
   float fpsAcc = 0; int fpsN = 0;
+  bool plainFrame = false;     // the last pass only drew a frame: its time counts for health.h
   esp_task_wdt_add(nullptr);   // a frozen screen restarts the device
 
   for (;;) {
     esp_task_wdt_reset();
     // a newly installed firmware has run long enough: keep it (flash write, the display pauses)
+    if (plainFrame) raise(frameMaxMs, (micros() - last) / 1000);
+    plainFrame = backgroundsReady;   // not while the backgrounds are drawn, nor with a pause or a retry below
     if (backgroundsReady && ota::onTrial() && millis() > ota::TRIAL_MS) { keepUpdate(); backlightOff = true; }
     // without an SD card the level goes to internal flash (display must pause for that)
     if (!storage::mounted() && tilt::hasUnsavedLevel()) { saveLevel(); backlightOff = true; }
+    if (backlightOff) plainFrame = false;
     uint32_t nowUs = micros();
     float dt = (nowUs - last) * 1e-6f;
     last = nowUs;
@@ -582,6 +623,10 @@ static void renderTask(void*) {
     const Toast note = toast.read();   // ui.cpp shows it for its first 2.6 s
     st.toast = note.text;
     st.toastAge = (millis() - note.at) * 1e-3f;
+    if (const char* failure = boot.note(); failure && (!st.toast || st.toastAge >= 2.6f)) {
+      st.toast = failure;   // a start-up failure stays on the screen between the other messages
+      st.toastAge = 1.f;
+    }
     st.t = (millis() - bootMs) * 1e-3f;
     st.adapt = v.adapt;
     st.fps = sh.fps;
@@ -660,6 +705,7 @@ static void renderTask(void*) {
     ui::prepare(st);
     if (board::drawFrame(ui::background(st), stripCb, hashCb, &st) < 0) {
       vTaskDelay(pdMS_TO_TICKS(20));
+      plainFrame = false;
       continue;
     }
     if (backlightOff) {   // back on once a complete frame is in the new buffers
@@ -688,7 +734,8 @@ static void renderTask(void*) {
     }
 
     // static layers not drawn yet (after power-up or a settings change): one per frame
-    if (!ui::buildNext() && !backgroundsReady) { backgroundsReady = true; bootMark("backgrounds"); }
+    if (ui::buildNext()) plainFrame = false;   // (again after a settings change)
+    else if (!backgroundsReady) { backgroundsReady = true; bootMark("backgrounds"); }
 
     fpsAcc += dt; fpsN++;
     if (fpsAcc > 1.f) { sh.fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
@@ -774,16 +821,24 @@ static void storageTask(void*) {
     int n = snprintf(b, sizeof b, "\n=== power-up, drive log %05lu, firmware %s ===\n", (unsigned long)saved.logNo,
                      FW_VERSION_STR);
     storage::appendText("obd.txt", b, n);
+    if (boot.any()) {
+      char what[160], line[200];
+      boot.describe(what, sizeof what);
+      storage::appendText("obd.txt", line, snprintf(line, sizeof line, "[boot] FAILED at start-up: %s\n", what));
+    }
     if (obd::probing()) storage::appendText("probe.txt", b, n, 32u << 20);
   }
   if (imuRing.ready()) storage::appendText("imu.bin", "", 0, 32u << 20);   // a long one becomes imu.bin.old here
-  uint32_t lastLog = 0, lastSync = millis(), lastObd = 0;
+  uint32_t lastLog = 0, lastSync = millis(), lastObd = 0, lastHealth = 0;
+  health::Margins worst;       // the worst of every margin so far ...
+  bool healthNews = false;     // ... and something in it got worse since the last line in obd.txt
   pairing::Store link;        // BLE pairing waiting for the card
   bool linkPending = false;
   uint32_t linkAttempt = 0;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(100));
     uint32_t now = millis();
+    const uint32_t passStart = now;
 
     updateLog();
 
@@ -890,7 +945,17 @@ static void storageTask(void*) {
       if (n) storage::appendText("probe.txt", ob, n, 32u << 20);
       n = ob ? ecoflow::takeLog(ob, 4096) : 0;
       if (n) storage::appendText("ecoflow.txt", ob, n);
+      // margins (health.h): a line in obd.txt when one got worse, at most every 30 s
+      if (worst.worsen(sampleMargins())) healthNews = true;
+      if (healthNews && ob && (!lastHealth || now - lastHealth >= 30000)) {
+        healthNews = false;
+        lastHealth = now | 1;
+        n = worst.format(ob, 4096);
+        Serial.print(ob);
+        storage::appendText("obd.txt", ob, n);
+      }
     }
+    raise(sdLoopMaxMs, millis() - passStart);
   }
 }
 
@@ -912,17 +977,20 @@ void setup() {
   ota::onTrial();   // reads flash: looked up here, asked later
   board::setBacklight(0);
   bootMark("board");
-  if (!board::reserveDisplayMemory()) Serial.println("[boot] strip buffer alloc FAILED");
+  // What fails from here on is collected in `boot` (health.h): the rest starts anyway.
+  if (!board::reserveDisplayMemory()) boot.fail(health::P_STRIPS);
   // BLE also before the display: the BT stack touches NVS (PHY calibration).
-  if (!blelink::begin()) Serial.println("[boot] BLE init FAILED");
+  if (!blelink::begin()) boot.fail(health::P_BLE);
+  if (!remote::ready()) boot.fail(health::P_IMU_QUEUE);
   bootMark("ble");
   Serial.printf("[mem] internal DMA free %u KB, largest block %u KB\n",
                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024));
   board::displayWake();
-  if (!ui::begin(psAlloc, board::flushCache)) Serial.println("[boot] UI buffer alloc FAILED (PSRAM?)");
+  if (!ui::begin(psAlloc, board::flushCache)) boot.fail(health::P_UI_BUFFERS);
   bootMark("ui");
-  if (!board::displayBegin()) Serial.println("[boot] display init FAILED");
+  // without its strip buffers the panel isn't started at all
+  if (boot.failed(health::P_STRIPS) || !board::displayBegin()) boot.fail(health::P_DISPLAY);
   bootMark("panel");
   // SD card after the display (shares the panel's init SPI pins), before the first frame (settings, screen)
   loadFromSd();
@@ -932,9 +1000,10 @@ void setup() {
   // panel is stopped for it (flash access) and the device restarts into the new firmware.
   if (storage::updateStaged()) {
     bool failed = false;
-    board::displayPause();
+    const bool panel = !boot.failed(health::P_DISPLAY);   // (no panel: nothing to stop for the flash write)
+    if (panel) board::displayPause();
     if (ota::installStaged(failed)) { delay(100); esp_restart(); }
-    if (!board::displayResume()) Serial.println("[boot] display restart FAILED");
+    if (panel && !board::displayResume()) boot.fail(health::P_DISPLAY);
     if (failed) showToast("UPDATE FAILED");
   }
   if (!storage::mounted()) showToast("NO SD CARD");
@@ -945,20 +1014,41 @@ void setup() {
     Serial.printf("[imu] recording to imu.bin%s\n", imuRing.ready() ? "" : " FAILED: no memory");
   }
   vehicle.publish(vs);   // what the card had: the first frame shows it
-  xTaskCreatePinnedToCore(renderTask, "render", 8192, nullptr, 3, nullptr, 0);
-  xTaskCreatePinnedToCore(sensorTask, "sensors", 6144, nullptr, 5, nullptr, 1);
+  using namespace health;
+  // No render task without everything it draws with (it would go through null buffers).
+  if (boot.canRender() &&
+      xTaskCreatePinnedToCore(renderTask, "render", 8192, nullptr, 3, &taskHandle[T_RENDER], 0) != pdPASS)
+    boot.fail(P_TASK_RENDER);
+  if (xTaskCreatePinnedToCore(sensorTask, "sensors", 6144, nullptr, 5, &taskHandle[T_SENSORS], 1) != pdPASS)
+    boot.fail(P_TASK_SENSORS);
   // Internal RAM is nearly all taken by the display (strips, bounce buffers, display list)
   // and the BT controller. From here on, ordinary mallocs above 256 B (NimBLE client, FILE
   // buffers, std::string...) go to PSRAM; DMA buffers ask for internal memory explicitly.
   heap_caps_malloc_extmem_enable(256);
   ecoflow::begin();   // BLE central: EcoFlow Delta 2; sets up the scan the ELM adapter search shares
-  obd::begin();       // CAN bus, or the BLE ELM327 adapter (obd_elm) (no flash access)
+  if (!obd::begin()) boot.fail(P_TASK_OBD);   // CAN bus, or the BLE ELM327 adapter (obd_elm) (no flash access)
   // stack in PSRAM: this task never runs while flash is written (it only exists with a card)
-  if (storage::mounted())
-    xTaskCreatePinnedToCoreWithCaps(storageTask, "sd", 6144, nullptr, 1, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (storage::mounted() &&
+      xTaskCreatePinnedToCoreWithCaps(storageTask, "sd", 6144, nullptr, 1, &taskHandle[T_SD], 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+    boot.fail(P_TASK_SD);
   // stack in PSRAM like the others: while flash is written (level saved without a card) the
   // display is paused and no other task runs
-  xTaskCreatePinnedToCoreWithCaps(consoleTask, "console", 6144, nullptr, 1, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (xTaskCreatePinnedToCoreWithCaps(consoleTask, "console", 6144, nullptr, 1, &taskHandle[T_CONSOLE], 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+    boot.fail(P_TASK_CONSOLE);
+  if (boot.any()) {
+    char what[160];
+    boot.describe(what, sizeof what);
+    Serial.printf("[boot] FAILED at start-up: %s\n", what);
+  }
+  if (!boot.canRender()) {   // a dark screen: three chirps say the device is alive, whatever the buzzer setting
+    for (int i = 0; i < 3; i++) { board::buzzer(true); delay(120); board::buzzer(false); delay(180); }
+  }
+  if (boot.mustRestart()) {   // the screen (if any) shows why meanwhile
+    delay(5000);
+    esp_restart();
+  }
 }
 
 void loop() { vTaskDelay(portMAX_DELAY); }
