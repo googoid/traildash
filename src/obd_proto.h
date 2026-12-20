@@ -48,6 +48,14 @@ class Reply {
   uint32_t sender = 0;
 };
 
+// An ELM327 adapter's answer to one request (spaces and headers off, CAN auto formatting on), as
+// text without the '>' prompt -> the reply payload, like Reply gives it. Lines that aren't hex
+// ("SEARCHING...", "NO DATA", "BUS INIT: ...OK") are skipped; a long reply comes as its length
+// ("01E") and numbered frames ("0:61D9...", "1:..."). The first reply to this request counts;
+// other ECUs' answers and refusals (7F) don't. Returns the payload length (cut off at cap), 0 =
+// no (complete) answer.
+int elmReply(const char* text, const uint8_t* req, int n, uint8_t* out, int cap);
+
 // Mode 01 reply "41 pid A B ..." -> the value. False: not this PID's reply, too short, or a
 // PID that isn't read here.
 //   0D km/h   0C rpm   05 coolant °C   0F intake °C   04 load %   11 throttle %
@@ -56,6 +64,19 @@ bool decodePid(uint8_t pid, const uint8_t* reply, int n, float& value);
 
 // Mode 01 PID 00/20/40 replies -> is PID p (0x01..0x60) announced? bitmap: 12 bytes, 4 per range.
 bool pidSupported(const uint8_t bitmap[12], uint8_t p);
+
+// Fault codes: the reply to mode 03 (stored) or 07 (pending), "43 ..." / "47 ...", two bytes a
+// code. On CAN it starts with their number ("43 02 0171 0300"); the older protocols send three a
+// message, the unused ones 0000 ("43 0171 0000 0000"). Returns how many codes the reply holds -
+// the first `max` of them in out - or -1 when it isn't this mode's reply.
+int dtcs(uint8_t mode, const uint8_t* reply, int n, bool can, uint16_t* out, int max);
+// A code as it is written, "P0171": the top two bits pick P C B U, then four hex digits.
+void dtcText(uint16_t code, char out[6]);
+// Mode 01 PID 01 reply "41 01 A ..." -> is the warning lamp (MIL, "check engine") on, and how
+// many stored codes does the ECU count? False: not that reply.
+bool milStatus(const uint8_t* reply, int n, bool& mil, uint8_t& count);
+// Mode 04 (clear the codes) answered "44"?
+bool cleared(const uint8_t* reply, int n);
 
 // Toyota engine ECU (it also runs the gearbox), mode 21 data blocks, replies "61 block A B C ...".
 // Found by probing a 2005 4Runner V8 (A750E), lever moved through P R N D 4 3 2 L:
@@ -76,6 +97,24 @@ bool brake(const uint8_t* reply, int n);   // 21E6: brake pedal pressed
 // 21D9 -> 'R' 'D' '4' '3' '2' 'L'; 0 = not a 21D9 reply, or no lever switch closed
 // (the lever is between two positions: keep showing the last one).
 char range(const uint8_t* reply, int n);
+
+// The car's own broadcast frames: speed and rpm without asking. Decoded from a 2005 4Runner drive
+// (2026-12-20): 3D0 A = speed in km/h (0 when parked; summed over the drive it gave the distance),
+// 2C4 A B = engine rpm x 1.28 (checked against PID 0C at idle). 2D0 A B is NOT the speed: it follows
+// the gearbox input shaft (0 when stopped in D, but ~2.5 x rpm in P); it also has the lever and the gear, see shifter().
+// Other cars may differ.
+constexpr uint32_t ID_SPEED = 0x3D0, ID_RPM = 0x2C4, ID_SHIFT = 0x2D0;
+enum Broadcast : uint8_t { BC_NONE, BC_SPEED, BC_RPM };
+// One received frame -> which value it carries (km/h or rpm in `value`); BC_NONE: another ID,
+// too short, or out of range.
+Broadcast broadcast(uint32_t id, const uint8_t* data, int dlc, float& value);
+// Frame 2D0 -> lever and gear, checked on the car lever position by position (2026-12-20):
+//   C: 08 = P or N (the same), 02 = R, 10 = D; bit 80 comes on for a moment around shifts
+//   D: 08 = 4, 04 = 3, 02 = 2, 01 = L (C is 00 then)
+//   E: 20..24 = 1st..5th gear (matches shaft speed / road speed over a drive)
+// selector: 'N' 'R' 'D' '4' '3' '2' 'L', 0 = between positions (keep the last one); gear 1..5,
+// 0 = not given. false: not this frame, or too short.
+bool shifter(uint32_t id, const uint8_t* data, int dlc, char& selector, uint8_t& gear);
 }  // namespace toyota
 
 }  // namespace obdproto

@@ -80,7 +80,30 @@ int main(int argc, char** argv) {
     {"air_fault",     mk(SCREEN_AIR, 0.f, 0.f)},
     {"air_over",      mk(SCREEN_AIR, 0.f, 0.f)},
     {"air_nosensor",  mk(SCREEN_AIR, 0.f, 0.f)},
+    {"dtc_none",      mk(SCREEN_DTC, 0.f, 0.f)},
+    {"dtc_codes",     mk(SCREEN_DTC, 0.f, 0.f)},
+    {"dtc_many",      mk(SCREEN_DTC, 0.f, 0.f)},
+    {"dtc_hold",      mk(SCREEN_DTC, 0.f, 0.f)},
+    {"dtc_off",       mk(SCREEN_DTC, 0.f, 0.f)},
+    {"dtc_reading",   mk(SCREEN_DTC, 0.f, 0.f)},
   };
+  auto dtc = [&](int i, int mil, std::initializer_list<const char*> stored, int nStored,
+                 std::initializer_list<const char*> pending, int nPending) {
+    UiState& e = shots[i].s;
+    e.obdState = 4; e.dtcState = DTC_READ; e.dtcMil = (int8_t)mil;
+    e.dtcCount[0] = (uint8_t)nStored; e.dtcCount[1] = (uint8_t)nPending;
+    int k = 0;
+    for (const char* c : stored) snprintf(e.dtc[0][k++], 6, "%s", c);
+    k = 0;
+    for (const char* c : pending) snprintf(e.dtc[1][k++], 6, "%s", c);
+  };
+  dtc(35, 0, {}, 0, {}, 0);
+  dtc(36, 1, {"P0171", "P0300"}, 2, {"P0420"}, 1);
+  dtc(37, 1, {"P0171", "P0174", "P0300", "P0301", "P0303", "P0420"}, 9, {"P0442", "C1201"}, 2);
+  dtc(38, 1, {"P0171"}, 1, {}, 0);
+  shots[38].s.holdProgress = 0.5f;
+  shots[39].s.obdState = 3;
+  shots[40].s.obdState = 4; shots[40].s.dtcState = DTC_READING;
   {   // charging from the car while driving, 1 h 25 to full
     UiState& e = shots[21].s;
     e.efState = 3; e.efSoc = 64; e.efInW = 312; e.efOutW = 35; e.efAcInW = 0; e.efDcInW = 312; e.efMinutes = 85; e.efLimit = 90;

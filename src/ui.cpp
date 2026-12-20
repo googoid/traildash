@@ -607,17 +607,27 @@ static void engineCell(float cx, float labelY, const char* label, const char* va
   gfx.text(font_big, value, cx, labelY + 44, c, 0);
 }
 
+// obd::State in words
+static const char* obdStateNote(uint8_t state) {
+  static const char* const note[] = {"CAN FAILED", "CAN BUS ERROR", "OBD STARTING", "IGNITION OFF?", "OBD", "CAN LISTEN",
+                                     "FINDING ADAPTER", "OBD CONNECTING"};
+  constexpr int NOTES = sizeof note / sizeof note[0];
+  return note[state < NOTES ? state : 0];
+}
+
+// A dot and a short text, centred as one.
+static void statusLine(float y, const char* st, uint32_t dot, uint32_t text) {
+  const float tw = gfx.textWidth(font_tiny, st);
+  gfx.circle(CX - tw / 2 - 9, y - 5, 3.5f, Paint(dot));
+  gfx.text(font_tiny, st, CX + 5, y, text, 0);
+}
+
 static void renderEngine(const UiState& s) {
-  const bool live = s.obdState == 4;
+  const bool live = s.obdState == 4 || (s.obdState == 5 && has(s.rpm));   // 5: listen-only, rpm from the car's frames
   char b[24];
 
   // ---- status ----
-  static const char* const note[6] = {"CAN FAILED", "CAN BUS ERROR", "OBD STARTING", "IGNITION OFF?", "OBD", "CAN LISTEN"};
-  const char* st = note[s.obdState < 6 ? s.obdState : 0];
-  uint32_t sc = live ? GREEN : AMBER;
-  float tw = gfx.textWidth(font_tiny, st);
-  gfx.circle(CX - tw / 2 - 9, EN_STATUS_Y - 5, 3.5f, Paint(sc));
-  gfx.text(font_tiny, st, CX + 5, EN_STATUS_Y, live ? DIM : sc, 0);
+  statusLine(EN_STATUS_Y, obdStateNote(s.obdState), live ? GREEN : AMBER, live ? DIM : AMBER);
 
   // ---- rev gauge + number ----
   if (has(s.rpm)) {
@@ -870,6 +880,61 @@ static void renderAir(const UiState& s) {
   gfx.text(font_tiny, b, CX, 396, DIM, 0);
 }
 
+// Fault codes (OBD): the warning lamp, the stored codes, the pending ones.
+static bool dtcAny(const UiState& s) { return s.dtcCount[0] || s.dtcCount[1] || s.dtcMil > 0; }
+
+static void renderDtc(const UiState& s) {
+  gfx.text(font_small, "FAULT CODES", CX, 92, ACCENT, 0);
+  gfx.line(170, 104, 310, 104, 1.2f, Paint(ACCENT, 0.35f));
+
+  const bool live = s.obdState == 4;
+  if (!live || s.dtcState != DTC_READ) {
+    const char* st = !live ? obdStateNote(s.obdState) : s.dtcState == DTC_NO_ANSWER ? "CODES NOT READABLE" : "READING";
+    const bool wait = live && s.dtcState != DTC_NO_ANSWER;
+    statusLine(134, st, wait ? ACCENT : AMBER, wait ? DIM : AMBER);
+    gfx.text(font_big, "--", CX, 262, FAINT, 0);
+    const char* hint = s.obdState == 3 ? "read with the ignition on" : !live ? nullptr
+                     : wait ? "asking the engine computer" : "the car doesn't answer the request";
+    if (hint) gfx.text(font_tiny, hint, CX, 300, 0x4E5D6B, 0);
+    return;
+  }
+  if (s.dtcMil > 0) statusLine(134, "CHECK ENGINE LAMP ON", RED, RED);
+  else if (s.dtcMil == 0) statusLine(134, "CHECK ENGINE LAMP OFF", GREEN, DIM);
+  else statusLine(134, "OBD", GREEN, DIM);
+
+  if (!s.dtcCount[0] && !s.dtcCount[1]) {
+    gfx.text(font_big, "NO CODES", CX, 262, GREEN, 0);
+    gfx.text(font_tiny, "nothing stored or pending", CX, 300, DIM, 0);
+  } else {
+    // one block per kind: a label, then its codes in rows - large while there are only a few
+    int shown[2], total = 0;
+    for (int k = 0; k < 2; k++) { shown[k] = s.dtcCount[k] < DTC_SHOWN ? s.dtcCount[k] : DTC_SHOWN; total += shown[k]; }
+    const bool large = total <= 4;
+    const Font& font = large ? font_big : font_med;
+    const int perRow = large ? 2 : 3;
+    const float colW = large ? 154 : 104, rowH = large ? 56 : 38, labelH = 26, gap = 14;
+    float h = 0;
+    for (int k = 0; k < 2; k++)
+      if (shown[k]) h += (h > 0 ? gap : 0) + labelH + rowH * ((shown[k] + perRow - 1) / perRow);
+    float y = 264 - h / 2;
+    for (int k = 0; k < 2; k++) {
+      if (!shown[k]) continue;
+      char b[40];
+      if (s.dtcCount[k] > shown[k]) snprintf(b, sizeof b, "%s  %d  (FIRST %d)", k ? "PENDING" : "STORED", s.dtcCount[k], shown[k]);
+      else snprintf(b, sizeof b, "%s  %d", k ? "PENDING" : "STORED", s.dtcCount[k]);
+      gfx.text(font_tiny, b, CX, y + 15, DIM, 0);
+      y += labelH;
+      for (int i = 0; i < shown[k]; i++) {
+        const int row = i / perRow, inRow = shown[k] - row * perRow < perRow ? shown[k] - row * perRow : perRow;
+        const float x = CX + (i % perRow - (inRow - 1) * 0.5f) * colW;
+        gfx.text(font, s.dtc[k][i], x, y + row * rowH + rowH - (large ? 12 : 10), k ? 0xB7C3CF : AMBER, 0);
+      }
+      y += rowH * ((shown[k] + perRow - 1) / perRow) + gap;
+    }
+  }
+  if (dtcAny(s)) gfx.text(font_tiny, "HOLD 2 s TO CLEAR", CX, 424, 0x4E5D6B, 0);
+}
+
 // Display diagnostics: single-pixel lines, per-channel ramps, AA shapes.
 static void renderTestPattern() {
   gfx.rect(0, 0, 480, 480, Paint(0x000000));
@@ -931,9 +996,12 @@ static void overlays(const UiState& s) {
     } else {
       gfx.arc(CX, CY, 130, 136, 0, 360.f * clampf(s.holdProgress, 0, 1), Paint(ACCENT));
       const bool spd = s.screen == SCREEN_SPEED, eng = s.screen == SCREEN_ENGINE, cmp = s.screen == SCREEN_COMPARE;
-      gfx.text(font_med, spd ? "RESET TRIP" : eng ? "RESET TRIP B" : cmp ? "RESET AVERAGE" : "SET LEVEL", CX, 236, TXT, 0);
+      const bool dtc = s.screen == SCREEN_DTC;
+      gfx.text(font_med, spd ? "RESET TRIP" : eng ? "RESET TRIP B" : cmp ? "RESET AVERAGE" : dtc ? "CLEAR CODES" : "SET LEVEL",
+               CX, 236, TXT, 0);
       gfx.text(font_tiny, spd ? "clears trip & max speed" : eng ? "clears trip B & avg fuel"
-                        : cmp ? "starts the comparison over" : "park level & keep holding", CX, 262, DIM, 0);
+                        : cmp ? "starts the comparison over" : dtc ? "also resets the monitors"
+                        : "park level & keep holding", CX, 262, DIM, 0);
     }
   }
 
@@ -971,6 +1039,7 @@ void prepare(const UiState& s) {
       case SCREEN_COMPARE: renderCompare(s); break;
       case SCREEN_POWER:   renderPower(s); break;
       case SCREEN_AIR:     renderAir(s); break;
+      case SCREEN_DTC:     renderDtc(s); break;
       default: break;
     }
     overlays(s);

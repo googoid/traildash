@@ -72,6 +72,13 @@ static bool applyCommon(Settings& s, const char* k, const char* v) {
   if (!strcmp(k, "buzzer")) return boolean(v, s.buzzer);
   if (!strcmp(k, "log")) return boolean(v, s.log);
   if (!strcmp(k, "obd_probe")) return boolean(v, s.obdProbe);
+  if (!strcmp(k, "obd_elm")) return boolean(v, s.obdElm);
+  if (!strcmp(k, "obd_name")) {   // part of the adapter's Bluetooth name, stored lower case
+    const size_t len = strlen(v);
+    if (len >= sizeof s.obdName) return false;
+    for (size_t i = 0; i <= len; i++) s.obdName[i] = (char)tolower((unsigned char)v[i]);
+    return true;
+  }
   if (!strcmp(k, "remote_forward")) {
     const char* axis = (*v == '-' || *v == '+') ? v + 1 : v;
     char ax = (char)tolower((unsigned char)*axis);
@@ -103,7 +110,6 @@ static bool applyCommon(Settings& s, const char* k, const char* v) {
 }
 
 static bool applyLocal(Settings& s, const char* k, const char* v) {
-  if (!strcmp(k, "obd_name")) return true;  // retired Bluetooth adapter
   if (!strcmp(k, "can_listen")) {
     if (boolean(v, s.canListen)) return true;
     s.canListen = true;
@@ -201,11 +207,11 @@ bool updateFromPhone(const char* text, double& odo) {
 size_t formatCompact(char* out, size_t size) {
   int n = snprintf(out, size,
       "roll_warn=%g\nroll_danger=%g\npitch_warn=%g\npitch_danger=%g\nbuzzer=%d\nbacklight=%u\n"
-      "log=%d\nlog_interval=%g\nremote_forward=%s\nredline=%g\nobd_probe=%d\n"
+      "log=%d\nlog_interval=%g\nremote_forward=%s\nredline=%g\nobd_probe=%d\nobd_elm=%d\nobd_name=%s\n"
       "speed_correction=%g\nfuel=%s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
       (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.remoteForward,
-      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.speedCorrPct, fuelName(cfg.fuel));
+      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.obdElm ? 1 : 0, cfg.obdName, cfg.speedCorrPct, fuelName(cfg.fuel));
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
@@ -246,6 +252,12 @@ size_t format(char* out, size_t size) {
       "# for transceivers that can't send, like the GY-230 boards). Needs a restart.\n"
       "can_listen = %d\n"
       "\n"
+      "# 1 = read OBD through a Bluetooth ELM327 adapter in the OBD port instead of the CAN\n"
+      "# transceiver (can_listen then doesn't matter). Needs a restart.\n"
+      "obd_elm = %d\n"
+      "# Part of the adapter's Bluetooth name, if it isn't found automatically\n"
+      "obd_name = %s\n"
+      "\n"
       "# Car (OBD) speed correction, %%: the car's speed is multiplied by 1 + this / 100.\n"
       "# +8 = the car shows 8 %% too little. The speed check screen suggests a value.\n"
       "speed_correction = %g\n"
@@ -270,7 +282,7 @@ size_t format(char* out, size_t size) {
       "ecoflow_user = %s\n",
       cfg.rollWarnDeg, cfg.rollDangerDeg, cfg.pitchWarnDeg, cfg.pitchDangerDeg, cfg.buzzer ? 1 : 0,
       (unsigned)cfg.backlight, cfg.log ? 1 : 0, cfg.logIntervalS, cfg.remoteForward,
-      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.canListen ? 1 : 0, cfg.speedCorrPct, fuelName(cfg.fuel),
+      cfg.redlineRpm, cfg.obdProbe ? 1 : 0, cfg.canListen ? 1 : 0, cfg.obdElm ? 1 : 0, cfg.obdName, cfg.speedCorrPct, fuelName(cfg.fuel),
       cfg.airLowPsi, cfg.airHighPsi, cfg.airZeroMv[0], cfg.airGain[0], cfg.airZeroMv[1], cfg.airGain[1],
       cfg.airRatiometric ? 1 : 0, cfg.ecoflowUser);
   return n < 0 ? 0 : (size_t)n;

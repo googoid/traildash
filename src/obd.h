@@ -1,4 +1,4 @@
-// OBD-II straight on the car's CAN bus: the ESP32-S3's own CAN controller (TWAI) with an
+// OBD-II straight on the car's CAN bus (or, with cfg.obdElm, through a BLE ELM327 adapter: obd_elm.h): the ESP32-S3's own CAN controller (TWAI) with an
 // SN65HVD230 transceiver on the OBD port's pins 6 (CAN-H) and 14 (CAN-L), 500 kbit/s, 11-bit IDs
 // (ISO 15765-4 — every CAN car since ~2008, and the 2005 4Runner). Requests and multi-frame
 // replies (ISO-TP) are handled here; no ELM327 adapter in between.
@@ -15,6 +15,8 @@ enum State : uint8_t {
   OBD_NO_ECU,         // nothing answers (ignition off, or the transceiver isn't on the bus)
   OBD_LIVE,           // polling
   OBD_LISTEN,         // listen-only (cfg.canListen): logging the bus, no OBD values
+  OBD_SCANNING,       // ELM adapter (cfg.obdElm): looking for it
+  OBD_CONNECTING,     // ELM adapter: BLE connect, service discovery, AT setup
 };
 
 struct Data {
@@ -32,9 +34,29 @@ struct Data {
   char selector = 0;    uint32_t selectorMs = 0;   // 'N' (P or N), 'R', 'D', hold '4' '3' '2' 'L'; 0 = unknown
 };
 
-// Starts the CAN driver and a background task.
+// Fault codes of the engine ECU: stored (mode 03, what lights the warning lamp) and pending
+// (mode 07, seen once, not confirmed yet). Read when the car is found, then every
+// OBD_DTC_IDLE_MS - every OBD_DTC_WATCH_MS while watchDtcs(true).
+constexpr int DTC_MAX = 6;   // codes kept of each kind
+struct Dtcs {
+  uint32_t ms = 0;            // millis() when last asked, 0 = not yet (for this car)
+  bool ok = false;            // the car answered: the fields below count
+  int8_t mil = -1;            // warning lamp ("check engine"): 1 on, 0 off, -1 the car doesn't say
+  uint8_t stored = 0, pending = 0;   // how many the car has; the first DTC_MAX of each below
+  uint16_t storedCode[DTC_MAX] = {}, pendingCode[DTC_MAX] = {};   // as sent: obdproto::dtcText
+};
+
+// Starts the CAN driver (or the ELM adapter search) and a background task. ELM: after
+// ecoflow::begin(), whose scan callback hands the advertisements on.
 void begin();
 Data latest();
+Dtcs dtcs();
+void watchDtcs(bool on);   // the fault code screen is showing
+// Clear the codes (mode 04) - this also erases the freeze frame and resets the readiness
+// monitors. Only while OBD_LIVE; the outcome comes through takeClearResult().
+void requestClearDtcs();
+enum ClearResult : uint8_t { CLEAR_NONE = 0, CLEAR_DONE, CLEAR_FAILED };
+ClearResult takeClearResult();
 // True when `ms` (one of the *Ms fields) is recent enough to show.
 bool fresh(uint32_t ms, uint32_t maxAgeMs = 3000);
 // Take up to `size` bytes of pending diagnostics text (bus state, ECU, supported PIDs).

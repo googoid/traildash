@@ -189,6 +189,48 @@ static void values() {
   assert(pidSupported(bitmap, 0));   // "which PIDs" itself is always asked
 }
 
+// Frames from the 4Runner drive's can.txt (listen-only, 2026-12-20).
+static void broadcasts() {
+  using namespace toyota;
+  float v = -1;
+  const uint8_t speed68[] = {0x44}, parked[] = {0x00};
+  assert(broadcast(0x3D0, speed68, 1, v) == BC_SPEED && v == 68);
+  assert(broadcast(0x3D0, parked, 1, v) == BC_SPEED && v == 0);
+  // 2C4 is rpm x 1.28: 905 raw = 707 rpm (PID 0C read 709-710 at that moment)
+  const uint8_t rpm3018[] = {0x0B, 0xCA, 0x00, 0x17, 0x00, 0x80, 0x22, 0x71}, idle[] = {0x03, 0x89, 0x00, 0x12, 0x00, 0x80, 0x22, 0x0E};
+  assert(broadcast(0x2C4, rpm3018, 8, v) == BC_RPM && std::fabs(v - 2357.8f) < 0.1f);
+  assert(broadcast(0x2C4, idle, 8, v) == BC_RPM && std::fabs(v - 707.0f) < 0.1f);
+  v = -1;
+  assert(broadcast(0x2C4, idle, 1, v) == BC_NONE && v == -1);           // too short
+  assert(broadcast(0x3D0, idle, 0, v) == BC_NONE && v == -1);
+  assert(broadcast(0x2C1, rpm3018, 8, v) == BC_NONE && v == -1);        // another ID
+  const uint8_t shaft[] = {0x08, 0x21, 0x08, 0x00, 0x20, 0x00, 0x00, 0x2B};   // gearbox input shaft, not the speed
+  assert(broadcast(0x2D0, shaft, 8, v) == BC_NONE && v == -1);
+  const uint8_t junk[] = {0xFF, 0xFF};
+  assert(broadcast(0x2C4, junk, 2, v) == BC_NONE && v == -1);
+  // 2D0 from the car, the lever held in each position
+  struct { uint8_t f[8]; char sel; uint8_t gear; } sh[] = {
+    {{0x07, 0x14, 0x08, 0x00, 0x20, 0x00, 0x00, 0x1D}, 'N', 1},   // P and N
+    {{0x00, 0x00, 0x02, 0x00, 0x20, 0x00, 0x00, 0xFC}, 'R', 1},
+    {{0x00, 0x00, 0x10, 0x00, 0x20, 0x00, 0x00, 0x0A}, 'D', 1},
+    {{0x00, 0x00, 0x00, 0x08, 0x20, 0x00, 0x00, 0x02}, '4', 1},
+    {{0x00, 0x00, 0x00, 0x04, 0x20, 0x00, 0x00, 0xFE}, '3', 1},
+    {{0x00, 0x00, 0x00, 0x02, 0x20, 0x00, 0x00, 0xFC}, '2', 1},
+    {{0x00, 0x00, 0x00, 0x01, 0x20, 0x00, 0x01, 0xFC}, 'L', 1},
+    {{0x15, 0x9D, 0x10, 0x00, 0x22, 0x00, 0x00, 0x71}, 'D', 3},   // driving
+    {{0x15, 0x9D, 0x90, 0x00, 0x24, 0x00, 0x00, 0x71}, 'D', 5},   // bit 80: around a shift
+    {{0x00, 0x00, 0x88, 0x00, 0x20, 0x00, 0x00, 0x00}, 'N', 1},
+    {{0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00}, 0, 1},     // between positions
+    {{0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00}, 'D', 0},   // no gear
+  };
+  for (const auto& x : sh) {
+    char sel = '?'; uint8_t gear = 9;
+    assert(shifter(0x2D0, x.f, 8, sel, gear) && sel == x.sel && gear == x.gear);
+  }
+  char sel = '?'; uint8_t gear = 9;
+  assert(!shifter(0x2C4, sh[0].f, 8, sel, gear) && !shifter(0x2D0, sh[0].f, 4, sel, gear) && sel == '?' && gear == 9);
+}
+
 static void toyotaBlocks() {
   using namespace toyota;
   const uint8_t g1[] = {0x61, 0xDA, 0x01}, g5[] = {0x61, 0xDA, 0x05, 0x99};
@@ -217,6 +259,98 @@ static void toyotaBlocks() {
   }
   const uint8_t other[] = {0x61, 0xD3, 0, 0, 0x04, 0x00};
   assert(range(other, 6) == 0);
+}
+
+// ELM327 answers as text (spaces and headers off): the same payload as over CAN.
+static void elmReplies() {
+  uint8_t out[64];
+  const uint8_t speed[2] = {0x01, 0x0D}, rpm[2] = {0x01, 0x0C}, range21[2] = {0x21, 0xD9};
+  assert(elmReply("410D3C", speed, 2, out, sizeof out) == 3 && out[2] == 0x3C);
+  assert(elmReply("SEARCHING...\n410D3C", speed, 2, out, sizeof out) == 3);   // first request after ATSP0
+  assert(elmReply("41 0D 3C", speed, 2, out, sizeof out) == 3);               // spaces on
+  assert(elmReply("410C1AF8\n410C1AF0", rpm, 2, out, sizeof out) == 4 && out[3] == 0xF8);   // two ECUs: the first
+  assert(elmReply("410D3C", rpm, 2, out, sizeof out) == 0);       // another PID's answer
+  assert(elmReply("NO DATA", speed, 2, out, sizeof out) == 0);
+  assert(elmReply("7F0112", speed, 2, out, sizeof out) == 0);     // refused
+  assert(elmReply("7F2178\n61D9", range21, 2, out, sizeof out) == 2);   // pending, then the answer
+  assert(elmReply("BUS INIT: ...OK\n410D00", speed, 2, out, sizeof out) == 3);   // K-line
+  assert(elmReply("410D3", speed, 2, out, sizeof out) == 0);      // half a byte
+  assert(elmReply("", speed, 2, out, sizeof out) == 0);
+
+  // long reply: length, then numbered frames (6 + 7 + 7 bytes, padding after the 15th)
+  const char* d9 = "00F\n0:61D95A3C0004\n1:11223344556677\n2:88AAAAAAAAAAAA";
+  assert(elmReply(d9, range21, 2, out, sizeof out) == 15);
+  assert(out[4] == 0x00 && out[5] == 0x04 && out[13] == 0x88 && out[14] == 0xAA && toyota::range(out, 15) == 'D');
+  assert(elmReply("00F\n0: 61 D9 5A 3C 00 04\n1: 11 22 33 44 55 66 77\n2: 88 AA", range21, 2, out, sizeof out) == 15);
+  assert(elmReply(d9, range21, 2, out, 6) == 6 && toyota::range(out, 6) == 'D');   // cut off at cap
+  assert(elmReply("00F\n0:61D95A3C0004\n2:88AAAAAAAAAAAA", range21, 2, out, sizeof out) == 0);   // frame 1 lost
+  assert(elmReply("00F\n0:61D95A3C0004\n1:11223344556677", range21, 2, out, sizeof out) == 0);    // cut short
+  assert(elmReply("00F\n0:61D35A3C0004\n1:11223344556677\n2:88", range21, 2, out, sizeof out) == 0);   // other block
+}
+
+// Fault codes: P0171 + P0300 stored on the engine ECU, read on CAN and through an adapter.
+static void faultCodes() {
+  uint8_t out[64];
+  uint16_t code[4];
+  char text[6];
+  const uint8_t stored[1] = {0x03}, pending[1] = {0x07}, clear[1] = {0x04};
+
+  // two codes fit one frame: 43, their number, the codes, padding
+  R r(stored, 1, 0x7E8, out, sizeof out, 0, 150);
+  assert(feed(r, 10, Frame({0x06, 0x43, 0x02, 0x01, 0x71, 0x03, 0x00, 0x55})) == R::DONE && r.length() == 6);
+  assert(dtcs(0x03, out, r.length(), true, code, 4) == 2 && code[0] == 0x0171 && code[1] == 0x0300);
+  dtcText(code[0], text);
+  assert(!std::strcmp(text, "P0171"));
+  assert(dtcs(0x07, out, r.length(), true, code, 4) == -1);   // not the pending codes' reply
+
+  // none: "43 00"; the pending request's own reply, not the stored one's
+  R none(pending, 1, 0x7E8, out, sizeof out, 0, 150);
+  assert(feed(none, 5, Frame({0x02, 0x43, 0x00, 0x55, 0x55, 0x55, 0x55, 0x55})) == R::IGNORE);
+  assert(feed(none, 10, Frame({0x02, 0x47, 0x00, 0x55, 0x55, 0x55, 0x55, 0x55})) == R::DONE);
+  assert(dtcs(0x07, out, none.length(), true, code, 4) == 0);
+
+  // five codes: a long reply (2 + 10 bytes); all are counted, the first four kept
+  R l(stored, 1, 0x7E8, out, sizeof out, 0, 150);
+  assert(feed(l, 10, Frame({0x10, 0x0C, 0x43, 0x05, 0x01, 0x71, 0x03, 0x00})) == R::FLOW);
+  assert(feed(l, 20, Frame({0x21, 0x44, 0x20, 0x81, 0x23, 0xC1, 0x55, 0x55})) == R::DONE && l.length() == 12);
+  assert(dtcs(0x03, out, l.length(), true, code, 4) == 5 && code[2] == 0x4420 && code[3] == 0x8123);
+  assert(dtcs(0x03, out, 7, true, code, 4) == 2);   // cut off in the middle of the third code
+
+  // the letters: P C B U
+  dtcText(0x4420, text); assert(!std::strcmp(text, "C0420"));
+  dtcText(0x8123, text); assert(!std::strcmp(text, "B0123"));
+  dtcText(0xC155, text); assert(!std::strcmp(text, "U0155"));
+  dtcText(0x3FFF, text); assert(!std::strcmp(text, "P3FFF"));
+
+  // K-line / J1850: no count, three places a message
+  const uint8_t old[7] = {0x43, 0x01, 0x71, 0x00, 0x00, 0x03, 0x00};
+  assert(dtcs(0x03, old, 7, false, code, 4) == 2 && code[0] == 0x0171 && code[1] == 0x0300);
+  assert(dtcs(0x03, old, 0, false, code, 4) == -1);
+
+  // through an adapter: one line, or a long reply
+  assert(elmReply("43020171 0300", stored, 1, out, sizeof out) == 6 && dtcs(0x03, out, 6, true, code, 4) == 2);
+  assert(elmReply("00C\n0:430501710300\n1:44208123C15500", stored, 1, out, sizeof out) == 12);
+  assert(dtcs(0x03, out, 12, true, code, 4) == 5);
+  assert(elmReply("NO DATA", stored, 1, out, sizeof out) == 0);
+
+  // warning lamp: 41 01 A, bit 7 = lamp, the rest = number of stored codes
+  bool mil = false;
+  uint8_t count = 0;
+  const uint8_t on[6] = {0x41, 0x01, 0x82, 0x07, 0x65, 0x04}, off[6] = {0x41, 0x01, 0x00, 0x07, 0x65, 0x00};
+  assert(milStatus(on, 6, mil, count) && mil && count == 2);
+  assert(milStatus(off, 6, mil, count) && !mil && count == 0);
+  assert(!milStatus(on, 2, mil, count) && !milStatus(old, 7, mil, count));
+
+  // clearing: "44", refused with "7F 04 22" (conditions not correct)
+  R c(clear, 1, 0x7E8, out, sizeof out, 0, 2000);
+  assert(feed(c, 30, Frame({0x01, 0x44, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55})) == R::DONE && cleared(out, c.length()));
+  R no(clear, 1, 0x7E8, out, sizeof out, 0, 2000);
+  assert(feed(no, 30, Frame({0x03, 0x7F, 0x04, 0x22, 0x55, 0x55, 0x55, 0x55})) == R::FAILED);
+  R busy(clear, 1, 0x7E8, out, sizeof out, 0, 2000);   // "response pending", then done
+  assert(feed(busy, 30, Frame({0x03, 0x7F, 0x04, 0x78, 0x55, 0x55, 0x55, 0x55})) == R::WAIT);
+  assert(feed(busy, 900, Frame({0x01, 0x44, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55})) == R::DONE);
+  assert(elmReply("44", clear, 1, out, sizeof out) == 1 && cleared(out, 1));
+  assert(elmReply("7F0422", clear, 1, out, sizeof out) == 0 && !cleared(out, 0));
 }
 
 static void rings() {
@@ -273,6 +407,9 @@ int main() {
   longReplies();
   values();
   toyotaBlocks();
+  broadcasts();
+  elmReplies();
+  faultCodes();
   rings();
   std::puts("OBD tests passed");
 }

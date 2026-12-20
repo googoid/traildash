@@ -1,5 +1,6 @@
 #include "obd.h"
 #include "config.h"
+#include "obd_elm.h"
 #include "obd_proto.h"
 #include "settings.h"
 #include "text_ring.h"
@@ -13,6 +14,7 @@ namespace obd {
 
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static Data data;
+static bool elm = false;   // cfg.obdElm at power-up: a BLE ELM327 adapter instead of the CAN transceiver
 
 // ------------------------------------------------------------------ diagnostics log
 // Everything about the connection goes to Serial and into a buffer that the SD task
@@ -129,10 +131,18 @@ static bool canBegin() {
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)PIN_CAN_TX, (gpio_num_t)PIN_CAN_RX,
                                                         listen ? TWAI_MODE_LISTEN_ONLY : TWAI_MODE_NORMAL);
   g.tx_queue_len = listen ? 0 : 2;
-  g.rx_queue_len = listen ? 64 : 16;   // listen: the whole bus, ~530 frames/s on the 4Runner
+  // listen: the whole bus, ~530 frames/s on the 4Runner; normal: the replies + ~70/s speed and rpm frames
+  g.rx_queue_len = listen ? 64 : 32;
   twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
-  // single filter, standard frame: ID in bits 31..21; mask bit 1 = don't care (low 3 ID bits, RTR, data)
-  twai_filter_config_t f = {ID_REPLY_MIN << 21, (0x7u << 21) | 0x1FFFFF, true};
+  // Dual filter, standard frames (SJA1000 layout); mask bit 1 = don't care.
+  //   filter 1: ID in bits 31..21, RTR 20, first data byte 19..16 + 3..0 -> 7E8..7EF (the replies)
+  //   filter 2: ID in bits 15..5, RTR 4 -> 2C4 and 3D0, the car's own rpm and speed: they differ
+  //             in ID bits 0x114 only (that also lets 2D0 = lever and gear in, and five unused IDs, which are dropped)
+  using obdproto::toyota::ID_RPM;
+  using obdproto::toyota::ID_SPEED;
+  static_assert((ID_RPM & ~0x114u) == (ID_SPEED & ~0x114u), "one mask for both broadcast IDs");
+  twai_filter_config_t f = {ID_REPLY_MIN << 21 | ID_RPM << 5,
+                            0x7u << 21 | 1u << 20 | 0xFu << 16 | 0x114u << 5 | 1u << 4 | 0xFu, false};
   if (listen) f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
   esp_err_t e = twai_driver_install(&g, &t, &f);
   if (e == ESP_OK) e = twai_start();
@@ -158,9 +168,82 @@ static bool busOk() {
   return false;
 }
 
+static void store(float& v, uint32_t& ms, float x) {
+  portENTER_CRITICAL(&mux);
+  v = x; ms = millis();
+  portEXIT_CRITICAL(&mux);
+}
+
+// Lever and gear from the car's own frame 2D0 (obdproto::toyota::shifter): no mode-21 requests needed.
+static uint32_t bcShiftMs = 0;
+static void takeShifter(uint32_t id, const uint8_t* d, int len) {
+  char sel;
+  uint8_t gear;
+  if (!obdproto::toyota::shifter(id, d, len, sel, gear)) return;
+  const uint32_t now = millis();
+  portENTER_CRITICAL(&mux);
+  if (gear) { data.gear = gear; data.gearMs = now; }
+  if (sel) { data.selector = sel; data.selectorMs = now; }
+  portEXIT_CRITICAL(&mux);
+  bcShiftMs = now;
+}
+
+// The car's own speed and rpm frames (normal mode lets them through the filter, see canBegin):
+// stored as they come; while they are fresh, the poll round doesn't ask for PIDs 0D / 0C.
+static uint32_t bcSpeedMs = 0, bcRpmMs = 0;   // when the last one came, 0 = not yet
+static constexpr uint32_t BC_FRESH_MS = 500;
+static bool takeBroadcast(const twai_message_t& m) {
+  if (!m.extd && m.identifier >= ID_REPLY_MIN && m.identifier <= ID_REPLY_MAX) return false;   // a reply
+  float v;
+  const uint8_t len = m.data_length_code > 8 ? 8 : m.data_length_code;
+  switch (m.extd || m.rtr ? obdproto::toyota::BC_NONE : obdproto::toyota::broadcast(m.identifier, m.data, len, v)) {
+    case obdproto::toyota::BC_SPEED: store(data.speedKmh, data.speedMs, v); bcSpeedMs = millis(); break;
+    case obdproto::toyota::BC_RPM: store(data.rpm, data.rpmMs, v); bcRpmMs = millis(); break;
+    default: break;
+  }
+  if (!m.extd && !m.rtr) takeShifter(m.identifier, m.data, len);
+  return true;
+}
+
+// Next diagnostic reply within waitMs (broadcast frames on the way are taken in); false = none.
+static bool receive(twai_message_t& m, uint32_t waitMs) {
+  const uint32_t t0 = millis();
+  for (;;) {
+    const uint32_t gone = millis() - t0;
+    if (twai_receive(&m, pdMS_TO_TICKS(gone < waitMs ? waitMs - gone : 0)) != ESP_OK) return false;
+    if (!takeBroadcast(m)) return true;
+  }
+}
+
 static void drain() {
   twai_message_t m;
-  while (twai_receive(&m, 0) == ESP_OK) {}
+  while (receive(m, 0)) {}
+}
+
+// Our frames failing on a bus that has traffic means the car's ECUs can't read them (bad stub,
+// wiring, transceiver): each attempt is an error frame on the car's bus (ABS/VSC live there too).
+// After TX_FAIL_LIMIT frames in a row failed (each after its one resend), transmit nothing for TX_BACKOFF_MS.
+static constexpr int TX_FAIL_LIMIT = 5;
+static constexpr uint32_t TX_BACKOFF_MS = 30000;
+static int txFailsInRow = 0;
+
+// One single-shot transmission, waiting for its outcome: true = sent (ACKed).
+static bool transmitOnce(const twai_message_t& m) {
+  twai_status_info_t s;
+  if (twai_get_status_info(&s) != ESP_OK) return false;
+  const uint32_t failedBefore = s.tx_failed_count;
+  if (twai_transmit(&m, pdMS_TO_TICKS(20)) != ESP_OK) {
+    twai_clear_transmit_queue();   // nobody ACKs (bus unpowered): don't let frames pile up
+    return false;
+  }
+  // a frame takes ~0.25 ms; a busy bus can hold it back a little
+  for (uint32_t t0 = millis(); millis() - t0 < 10;) {
+    if (twai_get_status_info(&s) != ESP_OK) return false;
+    if (!s.msgs_to_tx) return s.tx_failed_count == failedBefore;
+    vTaskDelay(1);
+  }
+  twai_clear_transmit_queue();
+  return false;
 }
 
 static bool sendFrame(uint32_t id, const uint8_t* d, int n) {
@@ -169,27 +252,18 @@ static bool sendFrame(uint32_t id, const uint8_t* d, int n) {
   m.data_length_code = 8;   // always 8, padded: some ECUs ignore shorter frames
   // Single shot: no automatic resend. Without the car (nobody ACKs) the controller would
   // otherwise repeat the frame endlessly, an error interrupt storm that starves the touch I2C.
-  // A lost request is simply asked again next round.
   m.ss = 1;
   memcpy(m.data, d, n);
-  if (twai_transmit(&m, pdMS_TO_TICKS(20)) == ESP_OK) return true;
-  twai_clear_transmit_queue();   // nobody ACKs (bus unpowered): don't let frames pile up
-  return false;
-}
-
-// Our frames failing on a bus that has traffic means the car's ECUs can't read them (bad stub,
-// wiring, transceiver): each attempt is an error frame on the car's bus (ABS/VSC live there too).
-// After TX_FAIL_LIMIT failures in a row, transmit nothing for TX_BACKOFF_MS.
-static constexpr int TX_FAIL_LIMIT = 5;
-static constexpr uint32_t TX_BACKOFF_MS = 30000;
-static int txFailsInRow = 0;
-static uint32_t lastTxFailed = 0;
-static void countTx() {
-  twai_status_info_t s;
-  if (twai_get_status_info(&s) != ESP_OK) return;
-  if (s.tx_failed_count != lastTxFailed) txFailsInRow += (int)(s.tx_failed_count - lastTxFailed);
-  else if (s.msgs_to_tx == 0) txFailsInRow = 0;
-  lastTxFailed = s.tx_failed_count;
+  // Another tester on the bus (the 4Runner's LPG controller polls 7DF several times a second)
+  // can start a frame at the same moment: lost arbitration, or with the same ID a bit error. That
+  // is normal, so resend once after a short random gap; only a second failure counts.
+  bool ok = transmitOnce(m);
+  if (!ok) {
+    vTaskDelay(pdMS_TO_TICKS(1 + esp_random() % 4));
+    ok = transmitOnce(m);
+  }
+  txFailsInRow = ok ? 0 : txFailsInRow + 1;
+  return ok;
 }
 
 static uint32_t ecuRx = 0;   // the engine computer's reply ID once found (7E8 normally), 0 = not yet
@@ -198,8 +272,17 @@ static uint32_t ecuRx = 0;   // the engine computer's reply ID once found (7E8 n
 // Multi-frame replies (ISO-TP first frame + consecutive frames) are put together; flow
 // control goes back to the replying ECU. Returns the payload length, 0 = no (complete) answer.
 // Which frames count, their lengths and every deadline: obdproto::Reply.
-static int request(const uint8_t* req, int n, uint8_t* out, int cap, uint32_t timeoutMs = OBD_REPLY_TIMEOUT_MS) {
+// ELM adapter: the same, through obdelm (`single`: the reply fits one frame, see obdelm::request).
+static int request(const uint8_t* req, int n, uint8_t* out, int cap, uint32_t timeoutMs = OBD_REPLY_TIMEOUT_MS,
+                   bool single = true) {
   at("request");
+  if (elm) {
+    stats.requests++;
+    const int len = obdelm::request(req, n, out, cap, single, timeoutMs > OBD_REPLY_TIMEOUT_MS ? timeoutMs : 0);
+    if (len) stats.answered++;
+    else stats.timeouts++;
+    return len;
+  }
   uint8_t f[8] = {(uint8_t)n};
   memcpy(f + 1, req, n);
   drain();
@@ -209,7 +292,7 @@ static int request(const uint8_t* req, int n, uint8_t* out, int cap, uint32_t ti
   twai_message_t m;
   for (;;) {
     const uint32_t left = reply.remaining(millis());
-    if (!left || twai_receive(&m, pdMS_TO_TICKS(left)) != ESP_OK) break;
+    if (!left || !receive(m, left)) break;
     switch (reply.feed(millis(), m.identifier, m.data, m.data_length_code, m.extd, m.rtr)) {
       case obdproto::Reply::DONE:
         if (!ecuRx) ecuRx = reply.from();
@@ -235,12 +318,56 @@ static int request(const uint8_t* req, int n, uint8_t* out, int cap, uint32_t ti
 static uint8_t supported[12];   // bitmap of mode-01 PIDs 0x01..0x60 (bit for PID p at [(p-1)/8])
 static bool isSupported(uint8_t pid) { return obdproto::pidSupported(supported, pid); }
 
-// 0100: does anything answer, and which ECU is the engine? Functional request: every OBD ECU
-// may reply. Listen for the whole window and prefer 7E8 (the engine by convention).
-static bool discover(bool verbose) {
-  at("discover");
-  uint8_t f[8] = {2, 0x01, 0x00};
+// ELM adapter: 0100 to every ECU, the adapter searching the protocol. On CAN, the engine ECU
+// alone from then on (7E0 -> 7E8), like ecuRx on the CAN path; it gives the Toyota blocks too.
+static bool discoverElm(bool verbose, uint8_t bits[4]) {
+  at("discover (ELM)");
+  obdelm::newSearch();
+  const uint8_t q[2] = {0x01, 0x00};
+  uint8_t r[8];
+  if (obdelm::request(q, 2, r, sizeof r, false, OBD_ELM_SEARCH_TIMEOUT_MS) != 6) {
+    if (verbose) olog("[obd] 0100: no answer\n");
+    return false;
+  }
+  memcpy(bits, r + 2, 4);
+  obdelm::describe();
   ecuRx = 0;
+  if (obdelm::setHeader(ID_REPLY_MIN - 8)) {
+    if (obdelm::request(q, 2, r, sizeof r) == 6) {
+      ecuRx = ID_REPLY_MIN;
+      memcpy(bits, r + 2, 4);
+    } else {
+      obdelm::setHeader(ID_FUNCTIONAL);   // no engine ECU at 7E0: keep asking everyone
+    }
+  }
+  return true;
+}
+
+// CAN: 0100 to every OBD ECU (functional request). Listen for the whole window and prefer 7E8
+// (the engine by convention).
+static bool discoverCan(bool verbose, uint8_t bits[4]) {
+  // The engine first, on its own ID (7E0 -> 7E8): the functional 7DF is the ID other testers use
+  // too (the LPG controller), and two frames with one ID collide instead of arbitrating.
+  const uint8_t q[2] = {0x01, 0x00};
+  uint8_t r[8];
+  ecuRx = ID_REPLY_MIN;
+  const uint32_t notSent = stats.notSent;
+  if (request(q, 2, r, sizeof r) == 6) {
+    olog("[obd] ECU %03lX answers\n", (unsigned long)ecuRx);
+    memcpy(bits, r + 2, 4);
+    return true;
+  }
+  ecuRx = 0;
+  if (stats.notSent != notSent) {   // nothing ACKed it: no point asking everyone too
+    if (verbose) {
+      twai_status_info_t s;
+      twai_get_status_info(&s);
+      olog("[obd] request not sent (tx errors %lu): nothing ACKs - car off or CAN not connected\n",
+           (unsigned long)s.tx_error_counter);
+    }
+    return false;
+  }
+  uint8_t f[8] = {2, 0x01, 0x00};
   drain();
   if (!sendFrame(ID_FUNCTIONAL, f, 8)) {
     if (verbose) {
@@ -252,10 +379,9 @@ static bool discover(bool verbose) {
     return false;
   }
   uint32_t best = 0, t0 = millis();
-  uint8_t bits[4];
   twai_message_t m;
   while (millis() - t0 < OBD_REPLY_TIMEOUT_MS) {
-    if (twai_receive(&m, pdMS_TO_TICKS(10)) != ESP_OK) continue;
+    if (!receive(m, 10)) continue;
     if (m.extd || m.data_length_code < 7 || m.data[0] != 6 || m.data[1] != 0x41 || m.data[2] != 0x00) continue;
     olog("[obd] ECU %03lX answers\n", (unsigned long)m.identifier);
     if (!best || m.identifier == ID_REPLY_MIN || (best != ID_REPLY_MIN && m.identifier < best)) {
@@ -268,6 +394,14 @@ static bool discover(bool verbose) {
     return false;
   }
   ecuRx = best;
+  return true;
+}
+
+// 0100: does anything answer, which ECU is the engine, and which PIDs does it have?
+static bool discover(bool verbose) {
+  at("discover");
+  uint8_t bits[4];
+  if (!(elm ? discoverElm(verbose, bits) : discoverCan(verbose, bits))) return false;
   memset(supported, 0, sizeof supported);
   memcpy(supported, bits, 4);
   // 0120, 0140: the next ranges, if announced (last bit of the range before)
@@ -281,14 +415,9 @@ static bool discover(bool verbose) {
   for (int p = 1; p <= 96; p++)
     if (isSupported(p)) k += snprintf(list + k, sizeof list - k, " %02X", p);
   list[k] = 0;
-  olog("[obd] engine ECU %03lX, supported PIDs:%s\n", (unsigned long)ecuRx, list);
+  if (ecuRx) olog("[obd] engine ECU %03lX, supported PIDs:%s\n", (unsigned long)ecuRx, list);
+  else olog("[obd] asking all ECUs, supported PIDs:%s\n", list);
   return true;
-}
-
-static void store(float& v, uint32_t& ms, float x) {
-  portENTER_CRITICAL(&mux);
-  v = x; ms = millis();
-  portEXIT_CRITICAL(&mux);
 }
 
 // Read one PID; false on no (usable) answer (an unsupported PID counts as fine).
@@ -343,7 +472,7 @@ static bool toyota = false;    // engine ECU (7E8) answers 21DA
 // One data block: reply payload "61 lid A B C ..." in b, length returned (0 = no answer).
 static int readBlock(uint8_t lid, uint8_t* b, int cap) {
   const uint8_t q[2] = {0x21, lid};
-  return request(q, 2, b, cap);
+  return request(q, 2, b, cap, OBD_REPLY_TIMEOUT_MS, lid != obdproto::toyota::BLOCK_RANGE);   // 21D9: several frames
 }
 
 // 21DA byte A -> gear (1..5)
@@ -404,6 +533,112 @@ static void toyotaStep() {
   portEXIT_CRITICAL(&mux);
 }
 
+// ------------------------------------------------------------------ fault codes
+static Dtcs dtcData;                        // guarded by mux
+static volatile bool dtcWatch = false;
+static volatile bool clearWanted = false;
+static volatile uint32_t clearAskedMs = 0;
+static volatile ClearResult clearResult = CLEAR_NONE;
+static uint32_t dtcHash = 0;                // of the codes last logged
+
+Dtcs dtcs() {
+  portENTER_CRITICAL(&mux);
+  Dtcs d = dtcData;
+  portEXIT_CRITICAL(&mux);
+  return d;
+}
+
+void watchDtcs(bool on) { dtcWatch = on; }
+
+void requestClearDtcs() {
+  clearAskedMs = millis();
+  clearWanted = true;
+}
+
+ClearResult takeClearResult() {
+  const ClearResult r = clearResult;
+  if (r != CLEAR_NONE) clearResult = CLEAR_NONE;
+  return r;
+}
+
+static void setDtcs(const Dtcs& d) {
+  portENTER_CRITICAL(&mux);
+  dtcData = d;
+  portEXIT_CRITICAL(&mux);
+}
+
+// One kind of codes (mode 03 or 07): how many, -1 = no answer.
+static int readCodes(uint8_t mode, bool can, uint16_t* out) {
+  uint8_t b[2 + 2 * 31];   // a long reply: up to 31 codes are counted
+  const int n = request(&mode, 1, b, sizeof b, OBD_REPLY_TIMEOUT_MS, false);
+  return obdproto::dtcs(mode, b, n, can, out, DTC_MAX);
+}
+
+static size_t listCodes(char* s, size_t size, const uint16_t* code, int count) {
+  size_t k = 0;
+  if (!count) k += snprintf(s + k, size - k, " none");
+  for (int i = 0; i < count && i < DTC_MAX && k < size; i++) {
+    char t[6];
+    obdproto::dtcText(code[i], t);
+    k += snprintf(s + k, size - k, " %s", t);
+  }
+  if (count > DTC_MAX && k < size) k += snprintf(s + k, size - k, " + %d more", count - DTC_MAX);
+  return k < size ? k : size - 1;
+}
+
+// Warning lamp, stored and pending codes. Logged when they change.
+static void readDtcs() {
+  at("fault codes");
+  Dtcs d;
+  d.ms = millis();
+  if (!d.ms) d.ms = 1;
+  // A K-line / J1850 car (adapter only) sends no count, and three codes a message: the first
+  // message is read.
+  const bool can = !elm || (obdelm::protocol() >= 6 && obdelm::protocol() <= 9);
+  uint8_t b[8], count = 0;
+  bool mil = false;
+  if (isSupported(0x01)) {
+    const uint8_t q[2] = {0x01, 0x01};
+    if (obdproto::milStatus(b, request(q, 2, b, sizeof b), mil, count)) d.mil = mil;
+  }
+  const int stored = readCodes(0x03, can, d.storedCode);
+  // An ECU without codes may not answer at all; then its own count (PID 01) has to say "none".
+  d.ok = stored >= 0 || (d.mil >= 0 && count == 0);
+  if (d.ok) {
+    d.stored = (uint8_t)(stored > 0 ? stored : 0);
+    const int pending = readCodes(0x07, can, d.pendingCode);
+    d.pending = (uint8_t)(pending > 0 ? pending : 0);
+  }
+  setDtcs(d);
+
+  uint32_t h = 2166136261u;   // FNV-1a of what is shown
+  const auto mix = [&](uint32_t v) { h = (h ^ v) * 16777619u; };
+  mix(d.ok); mix((uint32_t)d.mil); mix(d.stored); mix(d.pending);
+  for (int i = 0; i < DTC_MAX; i++) { mix(d.storedCode[i]); mix(d.pendingCode[i]); }
+  if (h == dtcHash) return;
+  dtcHash = h;
+  if (!d.ok) { olog("[obd] fault codes: no answer to the request (03)\n"); return; }
+  char s[96], p[96];
+  s[listCodes(s, sizeof s, d.storedCode, d.stored)] = 0;
+  p[listCodes(p, sizeof p, d.pendingCode, d.pending)] = 0;
+  olog("[obd] fault codes: stored%s; pending%s; warning lamp %s\n", s, p, d.mil < 0 ? "unknown" : d.mil ? "ON" : "off");
+}
+
+// Mode 04, to the engine ECU (every ECU if none answers alone). It erases the stored and
+// pending codes and the freeze frame, and resets the readiness monitors; the ECU may refuse
+// (engine running, on some cars).
+static void clearDtcs() {
+  at("clear codes");
+  const uint8_t q[1] = {0x04};
+  uint8_t b[8];
+  const int n = request(q, 1, b, sizeof b, OBD_CLEAR_TIMEOUT_MS, false);
+  const bool done = obdproto::cleared(b, n);
+  olog("[obd] clear fault codes: %s\n", done ? "done" : "refused, or no answer");
+  if (done) vTaskDelay(pdMS_TO_TICKS(300));   // the ECU is busy erasing for a moment
+  readDtcs();
+  clearResult = done ? CLEAR_DONE : CLEAR_FAILED;
+}
+
 // The receive queue overflowing means replies were lost before the task read them.
 static void logRxLost() {
   twai_status_info_t s;
@@ -427,7 +662,10 @@ static void logStatus() {
 // the wiring, the module's power and the transceiver. Uses an OBD request ID: in the car it is a
 // normal "which PIDs" question, so it is harmless there too.
 static volatile bool testWanted = false;
-void requestSelfTest() { testWanted = true; }
+void requestSelfTest() {
+  if (elm) olog("[obd] self-test: the CAN transceiver isn't used (obd_elm = 1)\n");
+  else testWanted = true;
+}
 
 static void selfTest() {
   at("selfTest");
@@ -520,7 +758,6 @@ static void selfTest() {
     twai_driver_uninstall();
   }
   if (!canBegin()) setState(OBD_CAN_FAILED);
-  lastTxFailed = 0;   // fresh driver, fresh counters
   txFailsInRow = 0;
 }
 
@@ -528,7 +765,10 @@ static void selfTest() {
 // (any ID) and receive errors: traffic + no errors = bus alive and wired right; errors = CAN-H /
 // CAN-L swapped or a bad contact; nothing at all = bus asleep (ignition off) or not connected.
 static volatile bool sniffWanted = false;
-void requestSniff() { sniffWanted = true; }
+void requestSniff() {
+  if (elm) olog("[obd] sniff: the CAN transceiver isn't used (obd_elm = 1)\n");
+  else sniffWanted = true;
+}
 
 static void sniff() {
   at("sniff");
@@ -572,7 +812,6 @@ static void sniff() {
     twai_driver_uninstall();
   }
   if (!canBegin()) setState(OBD_CAN_FAILED);
-  lastTxFailed = 0;   // fresh driver, fresh counters
   txFailsInRow = 0;
 }
 
@@ -618,6 +857,13 @@ static void listenTask() {
     if (twai_receive(&m, pdMS_TO_TICKS(100)) == ESP_OK && !m.rtr) {
       frames++;
       const uint8_t len = m.data_length_code > 8 ? 8 : m.data_length_code;
+      float v;   // speed and rpm straight from the car's own frames (obdproto::toyota::broadcast)
+      if (!m.extd) switch (obdproto::toyota::broadcast(m.identifier, m.data, len, v)) {
+        case obdproto::toyota::BC_SPEED: store(data.speedKmh, data.speedMs, v); break;
+        case obdproto::toyota::BC_RPM: store(data.rpm, data.rpmMs, v); break;
+        default: break;
+      }
+      if (!m.extd) takeShifter(m.identifier, m.data, len);
       int i = 0;
       while (i < nIds && seen[i].id != m.identifier) i++;
       bool changed = true;
@@ -661,9 +907,9 @@ static void listenTask() {
 }
 
 // ------------------------------------------------------------------ task
-static void task(void*) {
-  if (cfg.canListen) listenTask();   // never returns
-
+// Talk to the car: find the engine ECU, then poll. CAN: never returns. ELM: returns when the
+// adapter disconnects.
+static void session() {
   bool live = false;
   int fails = 0;
   int attempts = 0;   // searches without an answer (logged first and every 20th)
@@ -672,29 +918,34 @@ static void task(void*) {
   static const uint8_t slowPids[] = {0x05, 0x0F, 0x04, 0x11, 0x42};
 
   for (;;) {
-    if (testWanted || sniffWanted) {
-      if (testWanted) selfTest(); else sniff();
-      testWanted = false;
-      sniffWanted = false;
-      live = false;
-      continue;
+    if (clearWanted && !live) {   // never later, when the car is back
+      clearWanted = false;
+      clearResult = CLEAR_FAILED;
     }
-    if (!busOk()) {
-      live = false;
-      vTaskDelay(pdMS_TO_TICKS(500));
-      continue;
-    }
-    countTx();
-    if (txFailsInRow >= TX_FAIL_LIMIT) {
-      olog("[obd] %d sends in a row failed - transmitting nothing for %lu s (CAN wiring / stub?)\n", txFailsInRow,
-           (unsigned long)(TX_BACKOFF_MS / 1000));
-      setState(OBD_BUS_ERROR);
-      live = false;
-      txFailsInRow = 0;
-      for (uint32_t t = 0; t < TX_BACKOFF_MS / 100 && !testWanted && !sniffWanted; t++) vTaskDelay(pdMS_TO_TICKS(100));
-      twai_status_info_t s;
-      if (twai_get_status_info(&s) == ESP_OK) lastTxFailed = s.tx_failed_count;
-      continue;
+    if (elm) {
+      if (!obdelm::connected()) return;
+    } else {
+      if (testWanted || sniffWanted) {
+        if (testWanted) selfTest(); else sniff();
+        testWanted = false;
+        sniffWanted = false;
+        live = false;
+        continue;
+      }
+      if (!busOk()) {
+        live = false;
+        vTaskDelay(pdMS_TO_TICKS(500));
+        continue;
+      }
+      if (txFailsInRow >= TX_FAIL_LIMIT) {
+        olog("[obd] %d sends in a row failed - transmitting nothing for %lu s (CAN wiring / stub?)\n", txFailsInRow,
+             (unsigned long)(TX_BACKOFF_MS / 1000));
+        setState(OBD_BUS_ERROR);
+        live = false;
+        txFailsInRow = 0;
+        for (uint32_t t = 0; t < TX_BACKOFF_MS / 100 && !testWanted && !sniffWanted; t++) vTaskDelay(pdMS_TO_TICKS(100));
+        continue;
+      }
     }
     if (!live) {
       setState(OBD_INIT);
@@ -712,18 +963,36 @@ static void task(void*) {
       attempts = 0;
       clearValues();
       hashDA = hashE6 = hashD9 = 0;   // the probe log shows each block again after a restart
+      setDtcs(Dtcs());
+      dtcHash = 0;
       setState(OBD_LIVE);
       detectToyota();
+      readDtcs();
       if (cfg.obdProbe) plog("[probe] car answering on %03lX%s\n", (unsigned long)ecuRx, toyota ? ", gear from 21DA" : "");
     }
 
-    // speed, rpm, airflow every round, one slow value each round
+    // speed, rpm, airflow every round, one slow value each round; speed and rpm only while the
+    // car's own frames don't bring them (half the requests: fewer collisions with other testers)
     const uint32_t t0 = millis();
-    bool ok = poll(0x0D);
-    ok = poll(0x0C) && ok;
+    bool ok = true;
+    if (!fresh(bcSpeedMs, BC_FRESH_MS)) ok = poll(0x0D);
+    if (!fresh(bcRpmMs, BC_FRESH_MS)) ok = poll(0x0C) && ok;
     ok = poll(0x10) && ok;
-    ok = poll(slowPids[slow++ % sizeof slowPids]) && ok;
-    if (toyota && ok) toyotaStep();
+    ok = poll(slowPids[slow % sizeof slowPids]) && ok;
+    // ELM: the adapter measures the battery itself when the car has no PID 42
+    float v;
+    if (elm && !isSupported(0x42) && slow % 8 == 0 && obdelm::volts(v)) store(data.volts, data.voltsMs, v);
+    slow++;
+    if (toyota && ok && (cfg.obdProbe || !fresh(bcShiftMs, BC_FRESH_MS))) toyotaStep();   // 2D0 brings both
+
+    // fault codes: on request, and now and then
+    if (clearWanted) {
+      clearWanted = false;
+      if (millis() - clearAskedMs < 3000) clearDtcs();   // asked a moment ago, not before a long wait
+      else clearResult = CLEAR_FAILED;
+    } else if (ok && millis() - dtcs().ms >= (dtcWatch ? OBD_DTC_WATCH_MS : OBD_DTC_IDLE_MS)) {
+      readDtcs();
+    }
 
     fails = ok ? 0 : fails + 1;
     if (fails >= 5) {   // car stopped answering (engine off?) -> search again
@@ -732,11 +1001,40 @@ static void task(void*) {
       live = false;
       continue;
     }
-    if (millis() - lastLog > 2000) { lastLog = millis(); logStatus(); logRxLost(); }
+    if (millis() - lastLog > 2000) {
+      lastLog = millis();
+      logStatus();
+      if (!elm) logRxLost();
+    }
     at("round pause");
     const uint32_t dt = millis() - t0;
     vTaskDelay(pdMS_TO_TICKS(dt < OBD_ROUND_MS ? OBD_ROUND_MS - dt : 1));
   }
+}
+
+// ELM adapter: find it, connect, set it up, talk to the car until it disconnects; again.
+static void elmTask() {
+  for (;;) {
+    if (clearWanted) { clearWanted = false; clearResult = CLEAR_FAILED; }   // no adapter
+    setState(OBD_SCANNING);
+    at("scan (ELM)");
+    if (!obdelm::find()) { vTaskDelay(pdMS_TO_TICKS(OBD_RETRY_MS)); continue; }
+    setState(OBD_CONNECTING);
+    at("connect (ELM)");
+    if (obdelm::connect()) {
+      session();
+      obdelm::disconnect();
+      clearValues();
+      olog("[obd] adapter disconnected\n");
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+}
+
+static void task(void*) {
+  if (elm) elmTask();               // never returns
+  if (cfg.canListen) listenTask();  // never returns
+  session();
 }
 
 // Stack in PSRAM (internal RAM is short). The task does no flash access itself; while the
@@ -745,8 +1043,14 @@ void begin() {
   const auto psram = [](size_t n) { return (char*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
   logRing.init(psram(LOG_BUF), LOG_BUF);
   if (cfg.obdProbe) probeRing.init(psram(PROBE_BUF), PROBE_BUF);
-  if (cfg.canListen) canRing.init(psram(CAN_BUF), CAN_BUF);
-  if (!canBegin()) { setState(OBD_CAN_FAILED); return; }
+  elm = cfg.obdElm;
+  if (elm) {
+    obdelm::begin(olog);
+    olog("[obd] OBD through a Bluetooth ELM327 adapter (obd_elm = 1), CAN transceiver unused\n");
+  } else {
+    if (cfg.canListen) canRing.init(psram(CAN_BUF), CAN_BUF);
+    if (!canBegin()) { setState(OBD_CAN_FAILED); return; }
+  }
   xTaskCreatePinnedToCoreWithCaps(task, "obd", 6144, nullptr, 2, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 

@@ -52,6 +52,7 @@ struct DeviceConfig: Equatable {
         static let buzzer = "buzzer", backlight = "backlight"
         static let log = "log", logInterval = "log_interval"
         static let obdProbe = "obd_probe"
+        static let obdElm = "obd_elm", obdName = "obd_name"   // Bluetooth ELM327 adapter instead of CAN
         static let remoteForward = "remote_forward", redline = "redline"
         static let speedCorrection = "speed_correction"
         static let fuel = "fuel"   // "lpg" | "petrol"

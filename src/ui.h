@@ -4,8 +4,11 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum Screen : uint8_t { SCREEN_SPEED = 0, SCREEN_ENGINE, SCREEN_DUAL, SCREEN_PEAKS, SCREEN_COMPARE, SCREEN_POWER, SCREEN_AIR, SCREEN_COUNT };   // saved by number: append only
+enum Screen : uint8_t { SCREEN_SPEED = 0, SCREEN_ENGINE, SCREEN_DUAL, SCREEN_PEAKS, SCREEN_COMPARE, SCREEN_POWER, SCREEN_AIR, SCREEN_DTC, SCREEN_COUNT };   // saved by number: append only
 enum NavState : uint8_t { NAV_NO_PHONE = 0, NAV_NO_FIX, NAV_LIVE, NAV_OBD };   // NAV_OBD: speed from the car
+
+enum DtcState : uint8_t { DTC_NO_CAR = 0, DTC_READING, DTC_READ, DTC_NO_ANSWER };   // NO_CAR: obdState says why
+constexpr int DTC_SHOWN = 6;   // fault codes listed of each kind
 
 enum AirCell : uint8_t { AIRCELL_NO_SENSOR = 0, AIRCELL_OK, AIRCELL_WIRE, AIRCELL_NO_SUPPLY, AIRCELL_OVER };
 
@@ -33,7 +36,8 @@ struct UiState {
   float maxKmh = 0, tripKm = 0;         // trip A + max speed (car's speed only)
   float tripBKm = 0;                    // trip B (car's speed only, reset on the engine screen)
   // engine screen (OBD); values < -900 = not available
-  uint8_t obdState = 0;                 // obd::State: 0 CAN failed, 1 bus error, 2 init, 3 no answer, 4 live, 5 listen-only
+  uint8_t obdState = 0;                 // obd::State: 0 CAN failed, 1 bus error, 2 init, 3 no answer, 4 live, 5 listen-only,
+                                        // 6 finding the ELM adapter, 7 connecting to it
   uint8_t gear = 0;                     // current gear (Toyota 21DA), 0 = unknown
   char selector = 0;                    // 'N' (P or N), 'R', 'D', hold '4' '3' '2' 'L'; 0 = unknown
   float rpm = -999, coolantC = -999, volts = -999, intakeC = -999, loadPct = -999;
@@ -57,6 +61,11 @@ struct UiState {
   // air bag screen: left, right
   uint8_t airCell[2] = {AIRCELL_NO_SENSOR, AIRCELL_NO_SENSOR};   // AirCell
   float airPsi[2] = {0, 0};             // whole psi, valid while AIRCELL_OK
+  // fault code screen (OBD)
+  uint8_t dtcState = DTC_NO_CAR;        // DtcState
+  int8_t dtcMil = -1;                   // warning lamp ("check engine"): 1 on, 0 off, -1 unknown
+  uint8_t dtcCount[2] = {0, 0};         // stored, pending: how many the car has
+  char dtc[2][DTC_SHOWN][6] = {};       // ... and the first DTC_SHOWN of each, "P0171"
 };
 
 namespace ui {

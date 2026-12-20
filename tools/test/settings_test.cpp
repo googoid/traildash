@@ -51,6 +51,10 @@ int main() {
                           "air_gain_right=1.2", "air_gain_middle=1", "air_zero_=500", "air_ratiometric=2"})
     assert(!settings::update(bad) && !settings::updateFromPhone(bad, odo));
   assert(!settings::updateFromPhone("air_zero_left=500", odo));
+  // ELM adapter fallback: from the phone too; the name is stored lower case, 23 characters at most
+  assert(settings::updateFromPhone("obd_elm=1\nobd_name=VLink", odo) && cfg.obdElm && !strcmp(cfg.obdName, "vlink"));
+  assert(!settings::updateFromPhone("obd_elm=2", odo) && cfg.obdElm);
+  assert(!settings::updateFromPhone(("obd_name=" + std::string(24, 'x')).c_str(), odo) && !strcmp(cfg.obdName, "vlink"));
   char text[3072];   // = configSize in storage.cpp
   assert(settings::format(text, sizeof text) < sizeof text - 100);   // room for longer values
   assert(settings::format(text, sizeof text) < sizeof text);
@@ -60,7 +64,10 @@ int main() {
   assert(cfg.airLowPsi == 8 && cfg.airHighPsi == 30.5f);
   assert(cfg.airZeroMv[0] == 321.5f && cfg.airZeroMv[1] == 500 && cfg.airGain[0] == 1 && cfg.airGain[1] == 1.05f);
   assert(!cfg.airRatiometric);
+  assert(cfg.obdElm && !strcmp(cfg.obdName, "vlink"));   // through config.txt
   settings::formatCompact(text, sizeof text);
   assert(settings::updateFromPhone(text, odo) && odo < 0);
+  assert(strstr(text, "obd_elm=1\n") && strstr(text, "obd_name=vlink\n"));
+  assert(settings::updateFromPhone("obd_name=", odo) && !cfg.obdName[0]);
   puts("settings tests passed");
 }

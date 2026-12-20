@@ -22,7 +22,7 @@ namespace blelink {
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static NavFix fix;
 static volatile int nConnected = 0;   // phone + remote IMU + air pressure
-static constexpr int MAX_PERIPHERAL_LINKS = 3;   // see CONFIG_BT_NIMBLE_MAX_CONNECTIONS (+1 for the EcoFlow)
+static constexpr int MAX_PERIPHERAL_LINKS = 3;   // see CONFIG_BT_NIMBLE_MAX_CONNECTIONS (+ EcoFlow, ELM OBD adapter)
 
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 

@@ -20,6 +20,8 @@ OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired
 - **Gear indicator** — R / N / 1–5 and hold positions D4 / D3 / D2 / DL, decoded from Toyota's
   undocumented mode-21 data blocks (documented below, under GPS speed).
 - **Engine screen** — rpm, coolant, battery voltage, instant and average fuel use from the MAF sensor.
+- **Fault codes** — the engine computer's stored and pending codes (P0171 ...) and the check engine
+  lamp's state; a hold clears them.
 - **Speed check** — compares the car's speed to GPS and tells you the speedometer / tyre-size
   correction to enter.
 - **Power station** — charge level, charging and output power and time to full / empty of an
@@ -56,8 +58,9 @@ OBD screens with CAN-bus OBD-II cars through an SN65HVD230 CAN transceiver wired
    A hold on the speed screen resets trip A and max speed.
 4. Optional: build the iPhone app (`ios/`), wire the CAN transceiver to the OBD port, insert a microSD card.
 
-The default **CAN LISTEN** mode records bus traffic without sending requests. GPS speed
-still works, but the trips and odometer won't advance and engine data is unavailable.
+The default **CAN LISTEN** mode records bus traffic without sending requests. On the 2005 4Runner it
+reads speed and rpm from the car's own frames; other engine data needs `can_listen = 0`, and on other
+cars the speed comes from the phone's GPS.
 See [OBD wiring](docs/obd-wiring.md) for transceiver requirements and configuration.
 
 To see the UI without any hardware: `tools/preview/build.sh` renders every screen to `preview/*.png`.
@@ -66,13 +69,14 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 
 | Action | Effect |
 |---|---|
-| Tap | Next screen: speed → engine → inclinometer → peaks → speed check → power → air bags. The screen shown is remembered across power-ups (SD card). |
+| Tap | Next screen: speed → engine → inclinometer → peaks → speed check → power → air bags → fault codes. The screen shown is remembered across power-ups (SD card). |
 | Swipe left / right | Next / previous screen |
 | Hold 2 s on the inclinometer, peaks or power screen | **Set level** — park on flat ground first. Without an SD card the screen blinks briefly while saving. |
 | Hold 2 s on the speed screen | Reset max speed and trip (A) |
 | Hold 2 s on the engine screen | Reset trip B and average fuel use |
 | Hold 2 s on the speed check screen | Restart the car-vs-GPS average |
 | Hold 2 s on the air bag screen | Open Bluetooth **pairing** for a minute (see [Pairing](#pairing)) |
+| Hold 2 s on the fault code screen | **Clear the car's fault codes** (standing still, ignition on) |
 | Double-tap | Reset peak angles |
 | BOOT button | Short = next screen, long = same as hold |
 
@@ -135,6 +139,15 @@ Then run it on the iPhone and allow Location and Bluetooth.
   under full throttle. Set the fuel in the app (*TrailDash → Advanced → Fuel Use*) or `fuel` in
   config.txt: `lpg` (default: air ÷ 15.5, 530 g/L) or `petrol` (air ÷ 14.7, 745 g/L). An LPG car's
   minutes on petrol while warming up then read a little high.
+- The **fault code** screen (OBD only) shows whether the check engine lamp is on, the **stored**
+  codes (confirmed faults, what lights the lamp) and the **pending** ones (seen once, not confirmed
+  yet), up to six of each. They are read from the engine computer when the car is found, every 5 s
+  while the screen shows and once a minute otherwise; changes are logged to `obd.txt`.
+  A 2 s hold **clears** them (OBD mode 04) — only with the car standing, and only when there is
+  something to clear. Clearing also erases the freeze frame and resets the readiness monitors
+  and the fuel trims the engine has learned, so read the codes first; a fault that is still there
+  comes back. Some cars refuse with the engine running ("CODES NOT CLEARED"): ignition on, engine
+  off. Codes of other computers (ABS, airbags) are not OBD-II and are neither shown nor cleared.
 - The **speed check** screen shows the car's (OBD) and the phone's GPS speed side by side, the
   difference now, and the average difference over the distance driven with both above 20 km/h
   (GPS lags about a second, which averages out). That is the speedometer / tyre-size error.
@@ -162,7 +175,8 @@ and five pages; with TrailDash connected each row shows its current values:
 - **Calibration**: **Set level**, car speed correction, air bag sensors, remote IMU forward axis.
 - **Phone Link**: send speed on/off, restart after swipe-away, the Location permission, pairing,
   connection details and *Forget Device*. This page also works without TrailDash connected.
-- **Advanced**: fuel (LPG / petrol), drive log on/off + interval, OBD probe, firmware revision.
+- **Advanced**: fuel (LPG / petrol), drive log on/off + interval, OBD probe, Bluetooth OBD adapter
+  (on/off + name), firmware revision.
 
 The device pages change the `config.txt` settings live.
 **Odometer**: TrailDash counts a total km that is never reset (from the car's corrected speed, kept in
@@ -172,7 +186,7 @@ app remembers the last value it read, for logging fill-ups with the ignition off
 TrailDash running aren't counted.
 Changes apply at once and are written to `config.txt` a second after the last one (without an SD
 card they last until power-off).
-Only the OBD probe needs a restart; a new forward axis needs *Set level* again.
+Only the OBD probe and the Bluetooth OBD adapter need a restart; a new forward axis needs *Set level* again.
 Debug builds started with the launch argument `-demoDevice` show the app with a pretend, connected
 device; `-deviceTab` opens this tab and `-page display|trips|calibration|phone|advanced` one of its pages.
 
@@ -213,7 +227,7 @@ The log is stored with SwiftData and synced through the user's private iCloud da
 
 ## EcoFlow Delta 2 — power screen
 
-The last screen shows a Delta 2's charge level (ring and %), the power going in (green while
+The power screen shows a Delta 2's charge level (ring and %), the power going in (green while
 charging) and out, the time to full or empty as the unit estimates it, where the charge comes from
 (AC, or the XT60 input: car charger / solar) and the charge limit set in the EcoFlow app (tick on the ring).
 All read directly over Bluetooth (`src/ecoflow.cpp`), no cloud.
@@ -269,7 +283,7 @@ cd remote && pio run -t upload
 
 ## Air bag pressure (`air/`)
 
-The last screen shows the pressure in the left and right air bags: red outside the limits
+The air bag screen shows the pressure in the left and right air bags: red outside the limits
 (`air_low` / `air_high` in `config.txt`, 5 and 35 psi by default), amber within 3 psi of them.
 A second XIAO ESP32-C6 reads two pressure sensors and sends them over Bluetooth LE.
 Wiring, flashing, calibration and the printable outdoor box: [docs/air-pressure.md](docs/air-pressure.md).
@@ -279,7 +293,8 @@ Wiring, flashing, calibration and the printable outdoor box: [docs/air-pressure.
 The display talks to the car's engine computer itself, through the ESP32-S3's built-in CAN
 controller and an SN65HVD230 transceiver board on the 4-pin UART header. Wiring, the swapped
 pins, listen-only mode, status messages and the Toyota gear decoding:
-[docs/obd-wiring.md](docs/obd-wiring.md).
+[docs/obd-wiring.md](docs/obd-wiring.md). Without a working transceiver, a Bluetooth ELM327 adapter in
+the OBD port can stand in (`obd_elm = 1`, same document).
 
 ## Settings and SD card
 
@@ -293,7 +308,7 @@ limits and EcoFlow account ID are local settings and cannot be changed from the 
 
 | File | Content |
 |---|---|
-| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off, air bag pressure limits and sensor calibration |
+| `/incl/config.txt` | warning/danger angles, buzzer, backlight, drive log on/off + interval, remote IMU forward axis, rev gauge red zone, car speed correction, OBD probe on/off, CAN listen-only on/off, Bluetooth ELM327 adapter on/off + name, air bag pressure limits and sensor calibration |
 | `/incl/rlevel_a.txt`, `rlevel_b.txt` | level reference (of the remote IMU) |
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
 | `/incl/link_a.txt`, `link_b.txt` | Bluetooth [pairing](#pairing): the phone's key, the sensors' addresses |
@@ -328,8 +343,9 @@ bottom of the app's *TrailDash → Advanced* page.
   (the BT stack touches NVS flash), no bonding, so nothing is written to flash afterwards.
   `pairing.cpp` decides which phone and sensors it listens to (see [Pairing](#pairing)).
 - `obd.cpp` — the CAN driver and the polling task; `obd_proto.cpp` — what the replies mean: putting
-  single and multi-frame answers together with their deadlines, the mode-01 values, the Toyota
-  gear and selector blocks.
+  single and multi-frame answers together with their deadlines, the ELM327's text answers, the
+  mode-01 values, the Toyota gear and selector blocks; `obd_elm.cpp` — the Bluetooth ELM327 adapter
+  (fallback, `obd_elm = 1`).
 - `trip.cpp` — trips, odometer, fuel use and the car-vs-GPS comparison, from the OBD speed, the GPS
   speed and the mass airflow.
 - `main.cpp` — the tasks: sensors (250 Hz tilt filter, touch, alarm) and rendering, both watched by

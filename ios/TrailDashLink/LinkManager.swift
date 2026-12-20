@@ -118,14 +118,19 @@ final class LinkManager: NSObject, ObservableObject {
 
     private var savedPeripheralID: UUID? {
         get { UserDefaults.standard.string(forKey: Keys.peripheral).flatMap(UUID.init) }
-        set { UserDefaults.standard.set(newValue?.uuidString, forKey: Keys.peripheral) }
+        set {
+            UserDefaults.standard.set(newValue?.uuidString, forKey: Keys.peripheral)
+            hasRememberedDevice = newValue != nil
+        }
     }
 
-    var hasRememberedDevice: Bool { savedPeripheralID != nil }
+    /// A TrailDash is remembered, also while it is off or out of range: Forget Device shows.
+    @Published private(set) var hasRememberedDevice = false
 
     override init() {
         enabled = UserDefaults.standard.object(forKey: Keys.enabled) as? Bool ?? true
         relaunchAfterSwipe = UserDefaults.standard.bool(forKey: Keys.relaunch)
+        hasRememberedDevice = UserDefaults.standard.string(forKey: Keys.peripheral) != nil
         if let at = UserDefaults.standard.object(forKey: Keys.odoAt) as? Date {
             lastOdometer = (UserDefaults.standard.double(forKey: Keys.odoKm), at)
         }
@@ -236,6 +241,7 @@ final class LinkManager: NSObject, ObservableObject {
 
     private func connect(_ p: CBPeripheral) {
         peripheral = p
+        savedPeripheralID = p.identifier   // also when iOS hands it over already connected
         p.delegate = self
         deviceName = p.name ?? deviceName
         bleState = p.state == .connected ? .connected : .connecting
@@ -504,6 +510,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         if let p = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first {
             peripheral = p
             p.delegate = self
+            savedPeripheralID = p.identifier
         }
     }
 

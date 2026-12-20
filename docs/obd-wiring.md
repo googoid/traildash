@@ -31,12 +31,39 @@ the 2005 4Runner). Older K-line / J1850 cars don't work this way.
   **CAN FAILED** = the driver didn't start. Details in `/incl/obd.txt` (serial `o`). Serial `n` prints the CAN
   controller's counters, how many requests were answered, timed out or refused, and how many frames or log
   lines were lost.
-- It only sends diagnostic requests (`7DF` / `7E0`) and the reply flow control; at 10 rounds a second
-  that is a few percent of the bus. Otherwise it only acknowledges frames, like every node on the bus.
+- It only sends diagnostic requests (`7E0`, `7DF` only if the engine doesn't answer there) and the reply
+  flow control; at 10 rounds a second that is a few percent of the bus. Otherwise it only acknowledges
+  frames, like every node on the bus. A request that collides with another tester's (the LPG
+  controller polls `7DF` several times a second) is sent once more after a short random gap.
+- **Speed and rpm from the car's own frames:** the CAN filter also lets `3D0` (speed, whole km/h) and
+  `2C4` (rpm) through — the 2005 4Runner sends them ~4 and ~40 times a second. While they come, the
+  display doesn't ask for PIDs 0D / 0C, only for airflow and the slow values (coolant, gear, ...): half
+  the requests. On a car without these frames it asks for speed and rpm as before.
+  Frame `2D0` brings the lever position and the current gear the same way, so the Toyota mode-21
+  requests for them are skipped too (listen-only mode shows gear and lever as well).
 - **Listen-only** (`can_listen = 1` in config.txt, the default for now): the CAN controller never
-  transmits, not even ACKs, so there are no OBD values (the speed comes from the phone's GPS; the
-  status reads **CAN LISTEN**). Instead the car's own bus traffic goes to `/incl/can.txt`: one line
+  transmits, not even ACKs, so it can't ask for OBD values. On the 2005 4Runner it reads speed and rpm
+  from the car's own frames instead (`3D0` byte A = km/h, `2C4` A B = rpm × 1.28, decoded from a drive;
+  `obdproto::toyota::broadcast`): the speedometer shows **OBD**, the rev gauge and trips work; coolant,
+  voltage, fuel use and gear stay `--`. Without those frames (another car) the speed comes from the
+  phone's GPS and the status reads **CAN LISTEN**. The car's own bus traffic also goes to `/incl/can.txt`: one line
   `seconds ID len data` per frame whose ID is new or whose data changed (repeats are only counted),
   and every 10 s `obd.txt` gets the frame rate, number of IDs and receive errors. For the blue GY-230
   "VP230" boards, which receive but can't drive the bus; use `can_listen = 0` with a transceiver that
   can (TJA1051T/3, genuine SN65HVD230). Serial `x` still prints a 3 s per-ID summary.
+
+## Fallback: a Bluetooth ELM327 adapter
+
+Without a working transceiver, a BLE ELM327 adapter in the OBD port (e.g. Vgate iOS-Vlink) gives the
+same values: `obd_elm = 1` in config.txt, or *Advanced → Bluetooth Adapter* in the app, then restart.
+The CAN transceiver is then left alone (`can_listen` doesn't matter, serial `k` / `x` do nothing).
+
+- TrailDash finds the adapter by its Bluetooth name: one containing `vlink`, `obd`, `icar` or `elm327`,
+  or `obd_name` (part of the name, e.g. `obd_name = vgate`) if it's called something else.
+- It sets the adapter up with an automatic protocol search, so non-CAN cars (K-line, J1850) work too.
+  On CAN it then asks the engine ECU alone (`7E0`), which also gives the Toyota gear and selector.
+- Status: **FINDING ADAPTER**, **OBD CONNECTING**, then as above. The adapter's services, version,
+  protocol and voltage go to `/incl/obd.txt`. Where the car has no PID 42, the voltage is the adapter's
+  own reading (`ATRV`).
+- Slower than the transceiver: every request is a Bluetooth round trip, so values update a few times
+  a second rather than 10. The adapter takes one of TrailDash's five Bluetooth links.

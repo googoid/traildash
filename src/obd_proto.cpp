@@ -87,6 +87,99 @@ bool pidSupported(const uint8_t bitmap[12], uint8_t p) {
   return i < 96 && (bitmap[i / 8] & (0x80 >> (i % 8)));
 }
 
+int dtcs(uint8_t mode, const uint8_t* b, int n, bool can, uint16_t* out, int max) {
+  if (n < 1 || b[0] != (uint8_t)(mode + 0x40)) return -1;
+  int i = 1, pairs = (n - 1) / 2;
+  if (can) {
+    if (n < 2) return -1;
+    i = 2;
+    pairs = (n - 2) / 2;
+    if (b[1] < pairs) pairs = b[1];   // what follows the announced codes is padding
+  }
+  int count = 0;
+  for (; pairs > 0; pairs--, i += 2) {
+    const uint16_t code = (uint16_t)(b[i] << 8 | b[i + 1]);
+    if (!code) continue;   // an unused place
+    if (count < max) out[count] = code;
+    count++;
+  }
+  return count;
+}
+
+void dtcText(uint16_t code, char out[6]) {
+  static const char hex[] = "0123456789ABCDEF";
+  out[0] = "PCBU"[code >> 14];
+  out[1] = hex[(code >> 12) & 0x3];
+  out[2] = hex[(code >> 8) & 0xF];
+  out[3] = hex[(code >> 4) & 0xF];
+  out[4] = hex[code & 0xF];
+  out[5] = 0;
+}
+
+bool milStatus(const uint8_t* b, int n, bool& mil, uint8_t& count) {
+  if (n < 3 || b[0] != 0x41 || b[1] != 0x01) return false;
+  mil = b[2] & 0x80;
+  count = b[2] & 0x7F;
+  return true;
+}
+
+bool cleared(const uint8_t* b, int n) { return n >= 1 && b[0] == 0x44; }
+
+static int hexDigit(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return -1;
+}
+
+int elmReply(const char* text, const uint8_t* req, int n, uint8_t* out, int cap) {
+  const uint8_t sid = (uint8_t)(req[0] + 0x40);
+  const auto ours = [&](const uint8_t* b, int len) { return len >= 1 && b[0] == sid && (n < 2 || (len >= 2 && b[1] == req[1])); };
+  int total = -1, got = 0, seq = 0;   // long reply: announced and received bytes, next frame number
+  uint8_t first[2] = {};               // its first two bytes, also when cap is smaller
+  for (const char* line = text; *line;) {
+    const char* end = line;
+    while (*end && *end != '\n' && *end != '\r') end++;
+    // the line's hex digits (spaces dropped), and where a frame number's ':' was
+    char hex[160];
+    int k = 0, colon = -1;
+    bool clean = true;
+    for (const char* p = line; p < end && clean; p++) {
+      if (*p == ' ') continue;
+      if (*p == ':' && colon < 0 && k > 0) { colon = k; continue; }
+      if (hexDigit(*p) < 0 || k >= (int)sizeof hex) clean = false;
+      else hex[k++] = *p;
+    }
+    line = *end ? end + 1 : end;
+    if (!clean || !k) continue;
+
+    if (colon < 0 && k == 3 && total < 0) {   // length of a long reply
+      total = hexDigit(hex[0]) * 256 + hexDigit(hex[1]) * 16 + hexDigit(hex[2]);
+      continue;
+    }
+    if (colon >= 0) {   // "N:" frame of the long reply
+      if (total <= 0 || colon != 1 || hexDigit(hex[0]) != (seq & 0x0F)) return 0;   // lost a frame
+      seq++;
+      for (int i = colon; i + 1 < k && got < total; i += 2, got++) {
+        const uint8_t b = (uint8_t)(hexDigit(hex[i]) * 16 + hexDigit(hex[i + 1]));
+        if (got < 2) first[got] = b;
+        if (got < cap) out[got] = b;
+      }
+      if (got >= total) return ours(first, total) ? (total < cap ? total : cap) : 0;
+      continue;
+    }
+    if (k % 2) continue;   // single frame: whole bytes only
+    uint8_t b[80];
+    const int len = k / 2;
+    for (int i = 0; i < len; i++) b[i] = (uint8_t)(hexDigit(hex[2 * i]) * 16 + hexDigit(hex[2 * i + 1]));
+    if (!ours(b, len)) continue;   // another ECU's answer, a refusal, an echo
+    const int m = len < cap ? len : cap;
+    memcpy(out, b, (size_t)m);
+    return m;
+  }
+  return 0;
+}
+
 namespace toyota {
 
 static bool isBlock(const uint8_t* b, int n, uint8_t block, int need) {
@@ -112,6 +205,33 @@ char range(const uint8_t* b, int n) {
   if (d & 0x04) return 'D';
   if (d & 0x01) return '3';
   return 0;
+}
+
+Broadcast broadcast(uint32_t id, const uint8_t* data, int dlc, float& value) {
+  if (id == ID_SPEED && dlc >= 1) {
+    value = data[0];   // whole km/h, like PID 0D
+    return BC_SPEED;
+  }
+  if (id != ID_RPM || dlc < 2) return BC_NONE;
+  const unsigned raw = data[0] << 8 | data[1];
+  if (raw > 12800) return BC_NONE;   // > 10000 rpm: not an rpm
+  value = raw * 0.78125f;
+  return BC_RPM;
+}
+
+bool shifter(uint32_t id, const uint8_t* data, int dlc, char& selector, uint8_t& gear) {
+  if (id != ID_SHIFT || dlc < 5) return false;
+  const uint8_t c = data[2] & 0x7F, d = data[3];
+  selector = 0;
+  if (c == 0x08 && !d) selector = 'N';
+  else if (c == 0x02 && !d) selector = 'R';
+  else if (c == 0x10 && !d) selector = 'D';
+  else if (!c && d == 0x08) selector = '4';
+  else if (!c && d == 0x04) selector = '3';
+  else if (!c && d == 0x02) selector = '2';
+  else if (!c && d == 0x01) selector = 'L';
+  gear = (data[4] & 0xF0) == 0x20 && (data[4] & 0x0F) <= 4 ? (data[4] & 0x0F) + 1 : 0;
+  return true;
 }
 
 }  // namespace toyota

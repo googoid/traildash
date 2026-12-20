@@ -7,6 +7,8 @@
 - [Panel settings corruption in the car](panel-settings-corruption.md) — washed-out greys/ghosting until restart; slide dropped, refresh workaround on branch `stash/panel-refresh-workaround`
 - [EcoFlow Delta 2 BLE](ecoflow-delta2-ble.md) — advert byte = level; encrypted login works; flaky while the unit is half asleep
 - [GY-230 CAN modules: test each one](gy230-can-modules.md) — first two blue VP230 boards never transmitted; a newer one works — bench-test each one
+- [LPG controller polls OBD](lpg-controller-obd.md) — second tester on the bus, 7DF 01 09 ~5-7/s; collisions → TrailDash send failures
+- [4Runner CAN broadcast IDs](4runner-can-broadcast.md) — 3D0 = speed km/h, 2C4 = rpm × 1.28, 2D0 = gearbox input shaft (not speed; gives the gear)
 - [iOS signing team](ios-signing-team.md) — always sign TrailDash Link with the paid team in ios/Local.xcconfig, never the free personal team
 - [LPG consumption baseline](lpg-consumption-baseline.md) — 25.4 L/100 km over 22 tanks; fills ≤ ~79 L; app uses TrailDash's own km, not the car's
 - [UART header = CAN](uart-header-can.md) — CAN transceiver on GPIO43/44; cut off while the UART USB-C port is plugged in, use the native one

@@ -2,6 +2,7 @@
 #include "ecoflow_keydata.h"
 #include "config.h"
 #include "settings.h"
+#include "obd_elm.h"
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <esp_random.h>
@@ -113,8 +114,13 @@ static void onAdvert(const NimBLEAdvertisedDevice* d) {
   portEXIT_CRITICAL(&mux);
 }
 
+// NimBLE has one scan and one callback: the ELM OBD adapter search (obd_elm.cpp) gets every
+// advertisement too.
 class ScanCb : public NimBLEScanCallbacks {
-  void onResult(const NimBLEAdvertisedDevice* d) override { onAdvert(d); }
+  void onResult(const NimBLEAdvertisedDevice* d) override {
+    onAdvert(d);
+    if (cfg.obdElm) obdelm::onAdvert(d);
+  }
 };
 
 // ------------------------------------------------------------------ receive path
@@ -533,10 +539,6 @@ static void task(void*) {
   esp_timer_handle_t timer;
   if (esp_timer_create(&ta, &timer) == ESP_OK) esp_timer_start_periodic(timer, 2000000);
   NimBLEScan* scan = NimBLEDevice::getScan();
-  scan->setScanCallbacks(new ScanCb(), false);
-  scan->setActiveScan(true);    // the name is often only in the scan response
-  scan->setInterval(100);
-  scan->setWindow(50);          // leave radio time for the phone link
   uint32_t retryAt = 0;   // no connection attempts before this (millis)
   for (;;) {
     found = false;
@@ -603,6 +605,12 @@ static void task(void*) {
 }
 
 void begin() {
+  // the scan is set up here, before obd::begin(): the ELM adapter search shares it
+  NimBLEScan* scan = NimBLEDevice::getScan();
+  scan->setScanCallbacks(new ScanCb(), false);
+  scan->setActiveScan(true);    // the name is often only in the scan response
+  scan->setInterval(100);
+  scan->setWindow(50);          // leave radio time for the phone link
   logBuf = (char*)heap_caps_malloc(LOG_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   inbox = (uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   wb = (uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

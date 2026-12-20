@@ -1,10 +1,11 @@
 // TrailDash car dash display for the Waveshare ESP32-S3-Touch-LCD-2.8C
 //
-//  Tap            next screen   (speed -> engine -> inclinometer -> peaks -> speed check -> power -> air)
+//  Tap            next screen   (speed -> engine -> inclinometer -> peaks -> speed check -> power -> air -> fault codes)
 //  Hold 2 s       set level (park on flat ground first; stored in flash, screen blinks)
 //                 on the speed screen: reset max speed + trip A instead,
 //                 on the engine screen: reset trip B + its average fuel use,
 //                 on the air screen: open BLE pairing for a minute (phone app, sensors; pairing.h)
+//                 on the fault code screen: clear the car's fault codes (standing only)
 //  Double-tap     reset peak values
 //  BOOT button    short = next screen, long = same as hold
 //
@@ -27,6 +28,7 @@
 #include "gfx.h"
 #include "ble.h"
 #include "obd.h"
+#include "obd_proto.h"
 #include "pairing.h"
 #include "ecoflow.h"
 #include "air.h"
@@ -101,6 +103,17 @@ static void resetPeaks() {
 static void resetTrip() { sh.maxKmh = 0; sh.tripKm = 0; stateSaver.request(); }
 static void resetTripB() { sh.tripBKm = 0; sh.fuelL = 0; sh.fuelKm = 0; stateSaver.request(); }
 
+// Fault code screen, hold: clear the codes. Not while driving, and not when there is nothing to
+// clear - it would still reset the car's readiness monitors and what the engine has learned.
+static void clearCodes() {
+  const obd::Data od = obd::latest();
+  const obd::Dtcs d = obd::dtcs();
+  if (od.state != obd::OBD_LIVE) showToast("NO OBD CONNECTION");
+  else if (!obd::fresh(od.speedMs) || od.speedKmh > 0) showToast("STOP THE CAR FIRST");
+  else if (d.ok && !d.stored && !d.pending && d.mil <= 0) showToast("NO CODES TO CLEAR");
+  else { obd::requestClearDtcs(); showToast("CLEARING CODES"); }
+}
+
 // dir +1 next, -1 previous
 static void changeScreen(int dir) {
   sh.screen = (sh.screen + SCREEN_COUNT + dir) % SCREEN_COUNT;
@@ -170,6 +183,7 @@ struct PressTracker {
           else if (sh.screen == SCREEN_ENGINE) { resetTripB(); showToast("TRIP B RESET"); }
           else if (sh.screen == SCREEN_COMPARE) { sh.cmpObdKm = 0; sh.cmpGpsKm = 0; showToast("AVERAGE RESET"); }
           else if (sh.screen == SCREEN_AIR) openPairing();
+          else if (sh.screen == SCREEN_DTC) clearCodes();
           else startLevel();
         }
       }
@@ -283,6 +297,8 @@ static void sensorTask(void*) {
       sh.holdProgress = fmaxf(hp, hb);
       if (const char* note = air::takeNotice()) showToast(note);   // calibrated in the app
       if (const char* note = pairing::takeNotice()) showToast(note);
+      if (const obd::ClearResult cr = obd::takeClearResult()) showToast(cr == obd::CLEAR_DONE ? "CODES CLEARED" : "CODES NOT CLEARED");
+      obd::watchDtcs(sh.screen == SCREEN_DTC);
 
       // phone app (settings screen): actions, and the status it shows
       switch (blelink::takeCommand()) {
@@ -310,13 +326,16 @@ static void sensorTask(void*) {
       float navDt = (now - lastNavMs) * 1e-3f;
       lastNavMs = now;
       obd::Data od = obd::latest();
-      const bool obdLive = od.state == obd::OBD_LIVE;
+      // listen-only: speed and rpm come from the car's own frames, nothing else (the rest stays stale)
+      const bool obdLive = od.state == obd::OBD_LIVE || od.state == obd::OBD_LISTEN;
       bool obdSpeed = obdLive && obd::fresh(od.speedMs, NAV_STALE_MS);
       sh.obdNote = od.state == obd::OBD_CAN_FAILED ? "CAN FAILED"
                  : od.state == obd::OBD_BUS_ERROR  ? "CAN BUS ERROR"
                  : od.state == obd::OBD_INIT       ? "OBD STARTING"
                  : od.state == obd::OBD_NO_ECU     ? "OBD NO ANSWER"
-                 : od.state == obd::OBD_LISTEN     ? "CAN LISTEN"
+                 : od.state == obd::OBD_LISTEN     ? (obdSpeed ? nullptr : "CAN LISTEN")
+                 : od.state == obd::OBD_SCANNING   ? "OBD FINDING ADAPTER"
+                 : od.state == obd::OBD_CONNECTING ? "OBD CONNECTING"
                  : obdLive && !obdSpeed ? "OBD NO SPEED" : nullptr;
 
       // shown speed, trips, fuel use and the car-vs-GPS comparison (trip.cpp)
@@ -563,6 +582,17 @@ static void renderTask(void*) {
     st.cmpKm = sh.cmpGpsKm;
     st.speedCorrPct = cfg.speedCorrPct;
     if (!trip::comparison(totals(), st.speedCorrPct, st.cmpPct, st.cmpSuggestPct)) st.cmpPct = st.cmpSuggestPct = -999;
+    if (st.screen == SCREEN_DTC) {   // fault codes
+      static_assert(DTC_SHOWN <= obd::DTC_MAX, "the screen lists more codes than obd keeps");
+      const obd::Dtcs d = obd::dtcs();
+      st.dtcState = st.obdState != obd::OBD_LIVE ? DTC_NO_CAR : !d.ms ? DTC_READING : d.ok ? DTC_READ : DTC_NO_ANSWER;
+      st.dtcMil = d.mil;
+      st.dtcCount[0] = d.stored; st.dtcCount[1] = d.pending;
+      for (int i = 0; i < DTC_SHOWN; i++) {
+        obdproto::dtcText(d.storedCode[i], st.dtc[0][i]);
+        obdproto::dtcText(d.pendingCode[i], st.dtc[1][i]);
+      }
+    }
     {   // EcoFlow Delta 2 (power screen)
       const ecoflow::Data e = ecoflow::latest();
       const uint32_t nowMs = millis();
@@ -755,7 +785,7 @@ static void storageTask(void*) {
     if (logOn && now - lastLog >= (uint32_t)(cfg.logIntervalS * 1000)) {
       lastLog = now;
       obd::Data o = obd::latest();
-      bool live = o.state == obd::OBD_LIVE;
+      bool live = o.state == obd::OBD_LIVE || o.state == obd::OBD_LISTEN;
       char spd[8], crs[8], rpm[8], cool[8], intk[8], load[8], thr[8], volt[8], maf[8], fuel[8], gear[4], airL[8], airR[8], line[256];
       fmtOpt(spd, sizeof spd, sh.speedKmh >= 0, "%.0f", sh.speedKmh);
       fmtOpt(crs, sizeof crs, sh.courseDeg >= 0, "%.0f", sh.courseDeg);
@@ -791,8 +821,12 @@ static void storageTask(void*) {
       size_t n = ob ? obd::takeLog(ob, 4096) : 0;
       if (n) storage::appendText("obd.txt", ob, n);
       static char* cb = (char*)heap_caps_malloc(16384, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-      while (cb && (n = obd::takeCan(cb, 16384)) > 0)
-        if (!storage::appendText("can.txt", cb, n, CAN_LOG_MAX_BYTES)) break;
+      // At most the ring's 64 KB per pass, and stop once it is empty: new frames keep arriving
+      // while a chunk is written (~265 lines/s), so "until nothing is left" never ended and this
+      // task stopped saving the drive log, trips and config.
+      for (int k = 0; cb && k < 4 && (n = obd::takeCan(cb, 16384)) > 0; k++) {
+        if (!storage::appendText("can.txt", cb, n, CAN_LOG_MAX_BYTES) || n < 16384) break;
+      }
       n = ob ? obd::takeProbe(ob, 4096) : 0;
       if (n) storage::appendText("probe.txt", ob, n, 32u << 20);
       n = ob ? ecoflow::takeLog(ob, 4096) : 0;
@@ -844,8 +878,8 @@ void setup() {
   // and the BT controller. From here on, ordinary mallocs above 256 B (NimBLE client, FILE
   // buffers, std::string...) go to PSRAM; DMA buffers ask for internal memory explicitly.
   heap_caps_malloc_extmem_enable(256);
-  obd::begin();       // CAN bus (no flash access)
-  ecoflow::begin();   // BLE central: EcoFlow Delta 2
+  ecoflow::begin();   // BLE central: EcoFlow Delta 2; sets up the scan the ELM adapter search shares
+  obd::begin();       // CAN bus, or the BLE ELM327 adapter (obd_elm) (no flash access)
   // stack in PSRAM: this task never runs while flash is written (it only exists with a card)
   if (storage::mounted())
     xTaskCreatePinnedToCoreWithCaps(storageTask, "sd", 6144, nullptr, 1, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

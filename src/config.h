@@ -34,12 +34,21 @@
 #define OBD_REPLY_TIMEOUT_MS 150     // an ECU answers within 50 ms (ISO 15765-4 P2)
 #define OBD_RETRY_MS         3000    // pause between requests while the car doesn't answer
 #define OBD_ROUND_MS         100     // speed / rpm / airflow are read this often
+#define OBD_DTC_WATCH_MS     5000    // fault codes are read this often while their screen shows,
+#define OBD_DTC_IDLE_MS      60000   // ... and this often otherwise
+#define OBD_CLEAR_TIMEOUT_MS 2000    // clearing the codes: the ECU erases memory before it answers
 // Probe: log the Toyota gear / selector data blocks to /incl/probe.txt when they change
 #define OBD_PROBE            1       // config.txt: obd_probe
 // Listen-only: never transmit (not even ACKs), log the car's own bus traffic to /incl/can.txt.
 // For transceivers that only receive (the GY-230 boards); no OBD values then (config.txt: can_listen)
 #define CAN_LISTEN           1
 #define CAN_LOG_MAX_BYTES    (64u << 20)   // can.txt is renamed to can.txt.old above this
+// Fallback: a BLE ELM327 adapter in the OBD port instead of the transceiver (config.txt: obd_elm).
+// Its advertised name contains one of these (lower case), or config.txt's obd_name.
+#define OBD_ELM              0
+#define OBD_ELM_NAME_KEYS    {"vlink", "obd", "icar", "elm327"}
+#define OBD_ELM_CMD_TIMEOUT_MS    1500    // one request (K-line can take ~300 ms)
+#define OBD_ELM_SEARCH_TIMEOUT_MS 15000   // first 0100: the adapter tries every protocol
 
 // EcoFlow Delta 2 power station over BLE (power screen). It allows one BLE connection:
 // close the EcoFlow app (or turn the phone's Bluetooth off) for TrailDash to connect.
