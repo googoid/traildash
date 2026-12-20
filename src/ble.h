@@ -11,7 +11,7 @@
 // Settings (same service). Text, "key=value" lines, '\n'-separated:
 //   read   "v=1", device status (card, sensor, level, leveling: 0/1, read-only),
 //          level_result=idle|running|applied|interrupted|timeout (last attempt, read-only),
-//          "odo=<km>" (total distance, 0.1 km),
+//          "odo=<km>" (total distance, 0.1 km; left out until the device has read its card),
 //          sd_error=0|1 (config load or SD write failed since boot, read-only),
 //          "fw=<git revision>" (read-only),
 //          then app settings in config.txt syntax
@@ -42,6 +42,11 @@ enum : uint8_t { CMD_NONE = 0, CMD_SET_LEVEL = 1, CMD_RESET_PEAKS = 2, CMD_RESET
 // without response). Only for a phone that proved the pairing key.
 #define OTA_CHAR_UUID      "6DB4507A-0251-46F6-A1DD-95A788BD1851"
 #define OTA_DATA_CHAR_UUID "76ECE8B6-E73F-4D05-9022-9FC0A1B38323"
+
+// Odometer (same service): read or notify, "odo=<km>\n" as in the settings. Notified to a
+// subscribed, authorized phone when the value moved (odo_notify.h), so the app has the km of
+// the end of the drive without asking.
+#define ODO_CHAR_UUID      "3FF3E0FA-ED3A-45C7-BF99-70680BF4F078"
 
 // Packet v1, little-endian, 10 bytes:
 //   u8  version (=1)
@@ -76,6 +81,9 @@ void setStatus(bool card, bool sensor, bool levelSet, tilt::LevelState level);
 void setOdo(double km);
 // ... and a new value the app wrote ("odo=<km>"): true once per write.
 bool takeOdo(double& km);
+// Tell a subscribed phone the odometer when it moved. Call now and then from a task that may
+// wait for the BLE host (not the sensor task).
+void odoTick(uint32_t now);
 // Firmware update: notify the phone of the status (ota::status) after it changed.
 void otaNotify(bool resend = false);
 }

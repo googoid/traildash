@@ -436,6 +436,7 @@ static void sensorTask(void*) {
 static void consoleTask(void*) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(20));
+    blelink::odoTick(millis());   // the phone hears of a new odometer value (here: may wait for the BLE host)
     while (Serial.available()) {
       int c = Serial.read();
       if (c == 'd') sh.debug = !sh.debug;

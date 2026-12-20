@@ -2,6 +2,7 @@
 #include "air.h"
 #include "config.h"
 #include "obd.h"
+#include "odo_notify.h"
 #include "ota.h"
 #include "pairing.h"
 #include "remote.h"
@@ -32,6 +33,8 @@ static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); 
 // copy without a callback): emptied for every new connection, so a stranger can't fetch
 // what a paired phone read before.
 static NimBLECharacteristic* cfgChar = nullptr;
+static constexpr uint16_t NO_CONN = 0xFFFF;
+static volatile uint16_t odoConn = NO_CONN;   // who subscribed to the odometer (see odoTick)
 static NimBLECharacteristic* airCalChar = nullptr;
 
 // Sensor data (remote IMU, air pressure) from this peer? A stranger is disconnected: it
@@ -65,6 +68,7 @@ class ServerCb : public NimBLEServerCallbacks {
     air::onDisconnect(info.getConnHandle());
     ota::onDisconnect(info.getConnHandle());
     pairing::onDisconnect(info.getConnHandle());
+    if (odoConn == info.getConnHandle()) odoConn = NO_CONN;
     nConnected = s->getConnectedCount();
     Serial.printf("[ble] disconnected, reason %d (%d left)\n", reason, nConnected);
   }
@@ -98,6 +102,7 @@ static volatile uint8_t command = CMD_NONE;
 static uint8_t status = 0;   // bit0 card, bit1 sensor, bit2 level set, bits 3+ LevelState
 static char* cfgBuf = nullptr;        // PSRAM (internal RAM is short); only the host task uses it
 static double odoKm = 0;              // reported (guarded by mux: a double isn't written atomically)
+static bool odoValid = false;         // setOdo() was called: before that 0 is not the odometer
 static double odoSet = 0;             // written by the app ...
 static bool odoPending = false;       // ... and not taken yet
 
@@ -125,11 +130,15 @@ class CfgCb : public NimBLECharacteristicCallbacks {
                        : level == tilt::LevelState::BadAxis ? "bad_axis" : "idle";
     portENTER_CRITICAL(&mux);
     const double odo = odoKm;
+    const bool odoKnown = odoValid;
     portEXIT_CRITICAL(&mux);
-    int n = snprintf(buf, size, "v=%d\ncard=%d\nsensor=%d\nlevel=%d\nleveling=%d\nlevel_result=%s\nodo=%.1f\nsd_error=%d\nfw=%s\nbench=%d\n",
+    int n = snprintf(buf, size, "v=%d\ncard=%d\nsensor=%d\nlevel=%d\nleveling=%d\nlevel_result=%s\nsd_error=%d\nfw=%s\nbench=%d\n",
                      CFG_PROTO_VER, st & 1, (st >> 1) & 1, (st >> 2) & 1, level == tilt::LevelState::Running,
-                     result, odo, storage::hadError(), FW_VERSION_STR, obd::benchBuild());
+                     result, storage::hadError(), FW_VERSION_STR, obd::benchBuild());
     if (n < 0 || (size_t)n >= size) return;
+    // not before the card was read: a phone connecting at power-up would take 0 for the odometer
+    if (odoKnown) n += snprintf(buf + n, size - n, "odo=%.1f\n", odo);
+    if ((size_t)n >= size) return;
     n += settings::formatCompact(buf + n, size - n);
     c->setValue((const uint8_t*)buf, n);   // long reads: called once, the rest is read from this copy
   }
@@ -198,7 +207,45 @@ class PairCb : public NimBLECharacteristicCallbacks {
 void setOdo(double km) {
   portENTER_CRITICAL(&mux);
   odoKm = km;
+  odoValid = true;
   portEXIT_CRITICAL(&mux);
+}
+
+// Odometer notifications (odo_notify.h): one subscriber, the phone.
+static NimBLECharacteristic* odoChar = nullptr;
+
+static size_t odoText(char* out, size_t size, bool& known) {
+  portENTER_CRITICAL(&mux);
+  const double km = odoKm;
+  known = odoValid;
+  portEXIT_CRITICAL(&mux);
+  return known ? (size_t)snprintf(out, size, "odo=%.1f\n", km) : 0;
+}
+
+class OdoCb : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    char text[24];
+    bool known = false;
+    const size_t n = pairing::phoneAllowed(info.getConnHandle()) ? odoText(text, sizeof text, known) : 0;
+    c->setValue((const uint8_t*)text, n);
+  }
+  void onSubscribe(NimBLECharacteristic*, NimBLEConnInfo& info, uint16_t subValue) override {
+    if (subValue & 1) odoConn = info.getConnHandle();
+    else if (odoConn == info.getConnHandle()) odoConn = NO_CONN;
+  }
+};
+
+void odoTick(uint32_t now) {
+  static OdoNotifier notifier;
+  const uint16_t conn = odoConn;
+  portENTER_CRITICAL(&mux);
+  const double km = odoKm;
+  const bool valid = odoValid;
+  portEXIT_CRITICAL(&mux);
+  if (!odoChar || !notifier.due(km, valid, conn != NO_CONN && pairing::phoneAllowed(conn), now)) return;
+  char text[24];
+  const int n = snprintf(text, sizeof text, "odo=%.1f\n", km);
+  odoChar->notify((const uint8_t*)text, (size_t)n, conn);
 }
 
 bool takeOdo(double& km) {
@@ -295,6 +342,8 @@ bool begin() {
   cfgChar = svc->createCharacteristic(CFG_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, CFG_MAX_LEN);
   cfgChar->setCallbacks(new CfgCb());
   svc->createCharacteristic(CTRL_CHAR_UUID, NIMBLE_PROPERTY::WRITE, 1)->setCallbacks(new CtrlCb());
+  odoChar = svc->createCharacteristic(ODO_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY, 24);
+  odoChar->setCallbacks(new OdoCb());
 
   airCalChar = svc->createCharacteristic(AIR_CAL_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, CFG_MAX_LEN);
   airCalChar->setCallbacks(new AirCalCb());

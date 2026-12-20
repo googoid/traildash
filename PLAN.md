@@ -114,8 +114,14 @@ its tests and the updated checklist. Explain why the change is needed.
   where it was saved as "empty"), and flag odometers that go down between
   fill-ups in the form, the history and the long-term figures. Host tests cover
   the numbers, the sequences and the storage notice; a failing save needs the phone.
-- [ ] Refresh odometer independently of GPS, skip startup placeholders and associate
-  cached readings with the device. Test denied location and reconnects.
+- [x] Refresh odometer independently of GPS: the display notifies a subscribed,
+  authorized phone when its odometer moved (`odo_notify.h`, at most every 10 s),
+  which wakes the app whatever location permission it has; for older firmware the
+  app re-reads the settings by timer as well as on GPS fixes. Skip startup
+  placeholders: the display leaves `odo` out until it has read its card, and the
+  app keeps its km when a device that was further says 0. The cached reading
+  belongs to one device and is not shown for another, or after Forget Device.
+  Host tests cover the notifier, reconnects, a second device and the poll rule.
 - [ ] Preserve reminders after fetch errors and record notification success only
   after scheduling succeeds. Verify denied permissions and synchronized edits.
 - [ ] Exercise disabled Bluetooth restoration, failed discovery and missing callbacks.

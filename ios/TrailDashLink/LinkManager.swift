@@ -43,8 +43,8 @@ final class LinkManager: NSObject, ObservableObject {
     @Published private(set) var lastLocation: CLLocation?
     @Published private(set) var locationAuth: CLAuthorizationStatus = .notDetermined
     @Published private(set) var packetsSent = 0
-    /// The device's total distance as last read, kept across launches: at the pump the
-    /// ignition (and TrailDash) is off, but a fill-up still gets the km.
+    /// The remembered device's total distance as last read, kept across launches: at the pump
+    /// the ignition (and TrailDash) is off, but a fill-up still gets the km. See Odometer.swift.
     @Published private(set) var lastOdometer: (km: Double, at: Date)?
     /// Called with every fresh odometer reading, on the main queue (service km reminders).
     var onOdometer: ((Double) -> Void)?
@@ -97,7 +97,7 @@ final class LinkManager: NSObject, ObservableObject {
         static let enabled = "enabled"
         static let relaunch = "relaunchAfterSwipe"
         static let peripheral = "peripheralID"
-        static let odoKm = "odometerKm", odoAt = "odometerAt"
+        static let odoKm = "odometerKm", odoAt = "odometerAt", odoDevice = "odometerDevice"
         static let restore = "TrailDashLink.central"
     }
 
@@ -111,6 +111,9 @@ final class LinkManager: NSObject, ObservableObject {
     private var pairChar: CBCharacteristic?
     private var otaChar: CBCharacteristic?
     private var otaDataChar: CBCharacteristic?
+    private var odoChar: CBCharacteristic?   // the device sends its odometer by itself (newer firmware)
+    private var odoTimer: Timer?             // ... else the settings are read again now and then
+    private var odoSetByUser = false         // an odometer the user typed is on its way to the device
     private var proofSent = false       // one try per connection
     private var provingKey = false      // the proof write is in flight
     private var linkStarted = false     // GPS and settings are running on this connection
@@ -139,10 +142,8 @@ final class LinkManager: NSObject, ObservableObject {
         enabled = UserDefaults.standard.object(forKey: Keys.enabled) as? Bool ?? true
         relaunchAfterSwipe = UserDefaults.standard.bool(forKey: Keys.relaunch)
         hasRememberedDevice = UserDefaults.standard.string(forKey: Keys.peripheral) != nil
-        if let at = UserDefaults.standard.object(forKey: Keys.odoAt) as? Date {
-            lastOdometer = (UserDefaults.standard.double(forKey: Keys.odoKm), at)
-        }
         super.init()
+        showSavedOdometer()
         location.delegate = self
         location.activityType = .automotiveNavigation
         location.desiredAccuracy = kCLLocationAccuracyBestForNavigation
@@ -225,6 +226,7 @@ final class LinkManager: NSObject, ObservableObject {
         dropCharacteristics()
         deviceName = nil
         savedPeripheralID = nil
+        showSavedOdometer()   // its km go with it
         connectOrScan()
     }
 
@@ -250,6 +252,7 @@ final class LinkManager: NSObject, ObservableObject {
     private func connect(_ p: CBPeripheral) {
         peripheral = p
         savedPeripheralID = p.identifier   // also when iOS hands it over already connected
+        showSavedOdometer()                // another TrailDash: not the last one's km
         p.delegate = self
         deviceName = p.name ?? deviceName
         bleState = p.state == .connected ? .connected : .connecting
@@ -268,6 +271,7 @@ final class LinkManager: NSObject, ObservableObject {
         for (k, v) in changes where config.values[k] != v {
             config.set(k, v)
             pendingConfig[k] = v
+            if k == DeviceConfig.Key.odometer { odoSetByUser = true }   // even 0 is meant then
         }
         flushConfig()
     }
@@ -387,6 +391,16 @@ final class LinkManager: NSObject, ObservableObject {
         guard !linkStarted else { return }
         linkStarted = true
         if navChar != nil { startLocation() }
+        if let odoChar, let p = peripheral {
+            p.setNotifyValue(true, for: odoChar)   // wakes the app in the background, GPS or not
+        } else {
+            // older firmware: ask again now and then. A timer runs while the app does (in front,
+            // or kept alive by GPS); pollOdometerIfDue() is also called with every GPS fix.
+            odoTimer?.invalidate()
+            odoTimer = Timer.scheduledTimer(withTimeInterval: OdometerRefresh.interval / 2, repeats: true) { [weak self] _ in
+                self?.pollOdometerIfDue()
+            }
+        }
         if configChar != nil {
             if configState != .ready { configState = .loading }
             readConfig()
@@ -500,6 +514,10 @@ final class LinkManager: NSObject, ObservableObject {
         pairChar = nil
         otaChar = nil
         otaDataChar = nil
+        odoChar = nil
+        odoTimer?.invalidate()
+        odoTimer = nil
+        odoSetByUser = false
         otaSupported = false
         onOtaLinkLost?()
         proofSent = false
@@ -527,14 +545,35 @@ final class LinkManager: NSObject, ObservableObject {
         guard p.canSendWriteWithoutResponse else { return }
         p.writeValue(NavProtocol.packet(for: loc), for: c, type: .withoutResponse)
         packetsSent += 1
-        // Re-read the settings now and then, for the odometer: at the pump TrailDash is off, and
-        // the fill-up should get the km from the end of the drive, not from when it connected.
-        // (GPS fixes keep coming with the phone locked; a timer wouldn't.)
-        if configState == .ready, writingConfig == nil, pendingConfig.isEmpty,
-           config.odometerKm != nil, -lastPoll.timeIntervalSinceNow > 60 {
-            lastPoll = Date()
-            readConfig()
-        }
+        pollOdometerIfDue()
+    }
+
+    /// Re-read the settings now and then, for the odometer: at the pump TrailDash is off, and
+    /// the fill-up should get the km from the end of the drive, not from when it connected.
+    /// Only for firmware that doesn't send the odometer by itself.
+    private func pollOdometerIfDue() {
+        guard OdometerRefresh.pollDue(now: Date(), lastPoll: lastPoll, notifies: odoChar != nil,
+                                      ready: configState == .ready && linkStarted,
+                                      busy: writingConfig != nil || !pendingConfig.isEmpty) else { return }
+        lastPoll = Date()
+        readConfig()
+    }
+
+    // MARK: odometer cache
+
+    private var savedOdometer: OdometerReading? {
+        let d = UserDefaults.standard
+        guard let at = d.object(forKey: Keys.odoAt) as? Date else { return nil }
+        return OdometerReading(km: d.double(forKey: Keys.odoKm), at: at, device: d.string(forKey: Keys.odoDevice))
+    }
+
+    /// The saved reading, if it is the remembered TrailDash's.
+    private func showSavedOdometer() {
+        #if DEBUG
+        if demo { return }
+        #endif
+        let mine = OdometerCache.load(savedOdometer, for: savedPeripheralID?.uuidString)
+        if mine?.km != lastOdometer?.km || mine?.at != lastOdometer?.at { lastOdometer = mine.map { ($0.km, $0.at) } }
     }
 }
 
@@ -598,7 +637,8 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard let s = p.services?.first(where: { $0.uuid == NavProtocol.service }) else { return }
         p.discoverCharacteristics([NavProtocol.characteristic, NavProtocol.config, NavProtocol.control,
-                                   NavProtocol.air, NavProtocol.pairing, NavProtocol.ota, NavProtocol.otaData], for: s)
+                                   NavProtocol.air, NavProtocol.pairing, NavProtocol.ota, NavProtocol.otaData,
+                                   NavProtocol.odometer], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
@@ -612,6 +652,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         otaChar = chars.first { $0.uuid == NavProtocol.ota }
         otaDataChar = chars.first { $0.uuid == NavProtocol.otaData }
         otaSupported = otaChar != nil && otaDataChar != nil
+        odoChar = chars.first { $0.uuid == NavProtocol.odometer }
         if let otaChar, otaSupported { p.setNotifyValue(true, for: otaChar) }
         proofSent = false
         provingKey = false
@@ -629,6 +670,10 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         guard p == peripheral else { return }
         if c == otaChar {
             if error == nil, let status = c.value.flatMap({ OtaStatus(data: $0) }) { onOtaStatus?(status) }
+            return
+        }
+        if c == odoChar {   // sent by the device when its odometer moved
+            if error == nil, let km = c.value.flatMap({ DeviceConfig(data: $0).odometerKm }) { rememberOdometer(km) }
             return
         }
         if c == airChar {
@@ -667,12 +712,18 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         if p == peripheral { onOtaReady?() }
     }
 
+    /// A value from the connected device: kept unless it is a placeholder (see OdometerCache).
     private func rememberOdometer(_ km: Double) {
-        let now = Date()
-        lastOdometer = (km, now)
-        UserDefaults.standard.set(km, forKey: Keys.odoKm)
-        UserDefaults.standard.set(now, forKey: Keys.odoAt)
-        onOdometer?(km)
+        guard let device = peripheral?.identifier.uuidString else { return }
+        let current = OdometerCache.load(savedOdometer, for: device)
+        guard let reading = OdometerCache.accept(km: km, at: Date(), from: device, current: current,
+                                                 userSet: odoSetByUser) else { return }
+        if writingConfig == nil && pendingConfig.isEmpty { odoSetByUser = false }   // the device has it now
+        lastOdometer = (reading.km, reading.at)
+        UserDefaults.standard.set(reading.km, forKey: Keys.odoKm)
+        UserDefaults.standard.set(reading.at, forKey: Keys.odoAt)
+        UserDefaults.standard.set(device, forKey: Keys.odoDevice)
+        onOdometer?(reading.km)
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {

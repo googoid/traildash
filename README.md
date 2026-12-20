@@ -206,7 +206,7 @@ Protocol (service/characteristic UUIDs, 10-byte packet, settings text, action by
 ### Fuel and Service tabs (car log)
 
 The **Fuel** tab logs LPG fill-ups: tap **Fill-up**, type the litres and the total paid (AMD); the
-km are filled in from TrailDash's odometer (re-read every minute while connected, so it is current at
+km are filled in from TrailDash's odometer (the display sends it as it moves, also with location denied; older firmware is asked every minute, so it is current at
 the pump with the ignition off) and can be corrected. It shows the long-term consumption (all litres
 after the first fill-up ÷ km from the first to the last one; the pumps don't stop at the same level
 every time, so single fill-ups mean little), gas cost per km, this month's spend and the average price.

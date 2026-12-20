@@ -5,6 +5,7 @@
 #include <initializer_list>
 #include "config.h"
 #include "settings.h"
+#include "odo_notify.h"
 #include "trip.h"
 
 static const float DT = 0.02f;   // the control tick
@@ -208,7 +209,40 @@ static void stalls() {
   }
 }
 
+// When the phone is told the odometer (src/odo_notify.h).
+static void odometerNotifications() {
+  OdoNotifier n;
+  uint32_t now = 1000;
+  assert(!n.due(0, false, false, now));            // nobody listening
+  assert(!n.due(0, false, true, now));             // start-up: the card isn't read yet, 0 is not the odometer
+  assert(n.due(248890.4, true, true, now));        // the first value at once
+  assert(!n.due(248890.4, true, true, now += 60000));   // parked: nothing more, however long
+  assert(!n.due(248890.44, true, true, now += 60000));  // the reported tenth didn't move
+  assert(n.due(248890.5, true, true, now));
+  // driving at 100 km/h: a new tenth every 3.6 s, told every 10 s at most
+  int told = 0;
+  double km = 248890.5;
+  for (int ms = 0; ms < 600000; ms += 20) {
+    km += 100. / 3600. * 0.02;
+    if (n.due(km, true, true, now += 20)) told++;
+  }
+  assert(told >= 58 && told <= 60);
+  // the phone goes and comes back (or a locked one proves its key): it gets the value as it is
+  assert(!n.due(km, true, false, now += 20));
+  assert(n.due(km, true, true, now += 20));
+  assert(!n.due(km, true, true, now += 20));
+  // the app set the odometer back: that is a change like any other
+  assert(n.due(1000, true, true, now += OdoNotifier::MIN_INTERVAL_MS));
+  // the clock wrapping doesn't stop it
+  OdoNotifier w;
+  uint32_t t = UINT32_MAX - 5000;
+  assert(w.due(1, true, true, t));
+  assert(!w.due(1.1, true, true, t += 9000));      // 9 s later, past the wrap
+  assert(w.due(1.1, true, true, t += 1000));
+}
+
 int main() {
+  odometerNotifications();
   stalls();
   distances();
   correction();

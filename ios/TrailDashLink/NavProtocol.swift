@@ -14,6 +14,9 @@ enum NavProtocol {
     /// Pairing: read = PairingStatus, write = enroll or prove the key. See Pairing.swift.
     static let pairing = CBUUID(string: "5B26432F-97D8-4C71-9645-ABDCC3569827")
 
+    /// Odometer: read or notify, "odo=<km>" (DeviceConfig syntax). Newer firmware only.
+    static let odometer = CBUUID(string: "3FF3E0FA-ED3A-45C7-BF99-70680BF4F078")
+
     /// Firmware update: control (write, notify) and data (write without response). See FirmwareUpdate.swift.
     static let ota = CBUUID(string: "6DB4507A-0251-46F6-A1DD-95A788BD1851")
     static let otaData = CBUUID(string: "76ECE8B6-E73F-4D05-9022-9FC0A1B38323")
