@@ -1,5 +1,6 @@
 #include "obd.h"
 #include "config.h"
+#include "obd_diag.h"
 #include "obd_elm.h"
 #include "obd_proto.h"
 #include "settings.h"
@@ -210,16 +211,24 @@ static void takeShifter(uint32_t id, const uint8_t* d, int len) {
 // stored as they come; while they are fresh, the poll round doesn't ask for PIDs 0D / 0C.
 static uint32_t bcSpeedMs = 0, bcRpmMs = 0;   // when the last one came, 0 = not yet
 static constexpr uint32_t BC_FRESH_MS = 500;
-static bool takeBroadcast(const twai_message_t& m) {
-  if (!m.extd && m.identifier >= ID_REPLY_MIN && m.identifier <= ID_REPLY_MAX) return false;   // a reply
+// Speed, rpm, lever and gear out of one frame of the car's own traffic (obdproto::toyota).
+// Both the polling session and listen-only mode take them here.
+static void takeCarFrame(const twai_message_t& m) {
+  if (m.extd || m.rtr) return;
   float v;
   const uint8_t len = m.data_length_code > 8 ? 8 : m.data_length_code;
-  switch (m.extd || m.rtr ? obdproto::toyota::BC_NONE : obdproto::toyota::broadcast(m.identifier, m.data, len, v)) {
+  switch (obdproto::toyota::broadcast(m.identifier, m.data, len, v)) {
     case obdproto::toyota::BC_SPEED: store(data.speedKmh, data.speedMs, v); bcSpeedMs = millis(); break;
     case obdproto::toyota::BC_RPM: store(data.rpm, data.rpmMs, v); bcRpmMs = millis(); break;
     default: break;
   }
-  if (!m.extd && !m.rtr) takeShifter(m.identifier, m.data, len);
+  takeShifter(m.identifier, m.data, len);
+}
+
+// False: a diagnostic reply, for whoever asked. True: the car's own traffic, taken in.
+static bool takeBroadcast(const twai_message_t& m) {
+  if (!m.extd && m.identifier >= ID_REPLY_MIN && m.identifier <= ID_REPLY_MAX) return false;
+  takeCarFrame(m);
   return true;
 }
 
@@ -674,11 +683,9 @@ static void logStatus() {
                 d.speedKmh, d.rpm, d.coolantC, d.intakeC, d.loadPct, d.throttlePct, d.volts);
 }
 
-// ------------------------------------------------------------------ self-test
-// Loopback through the transceiver: in no-ACK mode the controller sends frames to itself, out on
-// TX -> transceiver D -> CAN-H/L -> transceiver R -> RX. Every frame that comes back intact proves
-// the wiring, the module's power and the transceiver. Uses an OBD request ID: in the car it is a
-// normal "which PIDs" question, so it is harmless there too.
+// ------------------------------------------------------------------ wiring diagnostics
+// Serial 'k' (loopback self-test, bench firmware) and 'x' (listen-only sniff): obd_diag.cpp.
+// Both take the CAN driver for themselves; the OBD task runs them and starts the driver again.
 static volatile bool testWanted = false;
 void requestSelfTest() {
   if (elm) olog("[obd] self-test: the CAN transceiver isn't used (obd_elm = 1)\n");
@@ -686,152 +693,24 @@ void requestSelfTest() {
   else testWanted = true;
 }
 
-static void selfTest() {
-  at("selfTest");
-  if (!plan.selfTest) {   // the loopback test transmits: not on the car's bus while asked to stay silent
-    olog("[obd] self-test transmits - set can_listen = 0 first (and run it on the bench)\n");
-    return;
-  }
-  olog("[obd] self-test: CAN loopback through the transceiver\n");
-  olog("[obd]   RX pin idle level %d (1 = recessive, transceiver powered)\n", gpio_get_level((gpio_num_t)PIN_CAN_RX));
-  twai_stop();
-  twai_driver_uninstall();
-  // Pin level check first: pull TX low by hand (dominant) for ~20 us and watch RX follow it, then
-  // time how long RX takes to go back to recessive. (On a live car bus this is one error frame.)
-  {
-    const gpio_num_t tx = (gpio_num_t)PIN_CAN_TX, rx = (gpio_num_t)PIN_CAN_RX;
-    gpio_reset_pin(tx);
-    gpio_reset_pin(rx);
-    gpio_set_direction(rx, GPIO_MODE_INPUT);
-    gpio_set_pull_mode(rx, GPIO_FLOATING);
-    gpio_set_level(tx, 1);
-    gpio_set_direction(tx, GPIO_MODE_OUTPUT);
-    delayMicroseconds(50);
-    const int idle = gpio_get_level(rx);
-    portDISABLE_INTERRUPTS();
-    // wait for a gap in the car's traffic: RX recessive for 30 us (bus idle)
-    uint32_t q0 = esp_cpu_get_cycle_count(), w0 = q0;
-    while (esp_cpu_get_cycle_count() - w0 < 240u * 20000) {
-      if (!gpio_get_level(rx)) q0 = esp_cpu_get_cycle_count();
-      else if (esp_cpu_get_cycle_count() - q0 > 240u * 30) break;
-    }
-    const uint32_t f0 = esp_cpu_get_cycle_count();
-    gpio_set_level(tx, 0);
-    uint32_t fall = 0;
-    while ((fall = esp_cpu_get_cycle_count() - f0) < 240u * 20 && gpio_get_level(rx)) {}
-    delayMicroseconds(4);
-    const int dom = gpio_get_level(rx);
-    const uint32_t c0 = esp_cpu_get_cycle_count();
-    gpio_set_level(tx, 1);
-    uint32_t back = 0;
-    while ((back = esp_cpu_get_cycle_count() - c0) < 240u * 200 && !gpio_get_level(rx)) {}
-    portENABLE_INTERRUPTS();
-    const float us = back / 240.f;
-    olog("[obd]   pins: TX high -> RX %d, TX low -> RX %d (after %.0f ns), RX back high after %.0f ns\n", idle, dom,
-         fall * 1000.f / 240.f, us * 1000.f);
-    if (dom) olog("[obd]   RX doesn't follow TX: CTX/CRX swapped, module not powered, or a wire open\n");
-    else if (us >= 199) olog("[obd]   RX stays low: CANH/CANL shorted together, or bus stuck dominant\n");
-    else if (us > 0.5f) olog("[obd]   slow return (normal CAN: < 0.3 us): no termination - put 120 ohm across CANH/CANL for bench tests\n");
-    else olog("[obd]   pins OK\n");
-  }
-  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)PIN_CAN_TX, (gpio_num_t)PIN_CAN_RX, TWAI_MODE_NO_ACK);
-  g.tx_queue_len = 2;
-  g.rx_queue_len = 16;
-  twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
-  twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-  esp_err_t e = twai_driver_install(&g, &t, &f);
-  if (e == ESP_OK) e = twai_start();
-  if (e != ESP_OK) {
-    olog("[obd]   FAIL: driver in test mode: %s\n", esp_err_to_name(e));
-  } else {
-    constexpr int N = 20;
-    int good = 0;
-    int replies = 0;
-    for (int i = 0; i < N; i++) {
-      twai_message_t m = {};
-      m.identifier = ID_FUNCTIONAL;
-      m.data_length_code = 8;
-      m.self = 1;   // self-reception request
-      m.data[0] = 2; m.data[1] = 0x01; m.data[2] = 0x00; m.data[7] = (uint8_t)i;
-      if (twai_transmit(&m, pdMS_TO_TICKS(50)) != ESP_OK) continue;
-      twai_message_t r;
-      uint32_t t0 = millis();
-      while (millis() - t0 < 50 && twai_receive(&r, pdMS_TO_TICKS(10)) == ESP_OK) {
-        if (r.identifier >= ID_REPLY_MIN && r.identifier <= ID_REPLY_MAX && replies < 4) {
-          replies++;
-          olog("[obd]   ECU reply %03lX: %02X %02X %02X %02X %02X %02X %02X %02X\n", (unsigned long)r.identifier,
-               r.data[0], r.data[1], r.data[2], r.data[3], r.data[4], r.data[5], r.data[6], r.data[7]);
-        }
-        if (r.identifier == ID_FUNCTIONAL && !memcmp(r.data, m.data, 8)) { good++; break; }
-      }
-    }
-    twai_status_info_t s = {};
-    twai_get_status_info(&s);
-    olog("[obd]   %d of %d frames came back; bus errors %lu, tx errors %lu, rx errors %lu, state %d\n", good, N,
-         (unsigned long)s.bus_error_count, (unsigned long)s.tx_error_counter, (unsigned long)s.rx_error_counter,
-         (int)s.state);
-    if (good == N && !s.bus_error_count) olog("[obd]   PASS: ESP32 -> SN65HVD230 -> bus -> back works\n");
-    else if (good) olog("[obd]   PARTLY: some frames lost - loose wire? no 120 ohm on the bench bus?\n");
-    else olog("[obd]   FAIL: nothing came back - check 3V3/GND to the module, CTX on GPIO44, CRX on GPIO43\n");
-    twai_stop();
-    twai_driver_uninstall();
-  }
-  if (!canBegin()) setState(OBD_CAN_FAILED);
-  txFailsInRow = 0;
-}
-
-// Listen-only: the controller sends nothing at all, not even ACKs. Counts the car's own frames
-// (any ID) and receive errors: traffic + no errors = bus alive and wired right; errors = CAN-H /
-// CAN-L swapped or a bad contact; nothing at all = bus asleep (ignition off) or not connected.
 static volatile bool sniffWanted = false;
 void requestSniff() {
   if (elm) olog("[obd] sniff: the CAN transceiver isn't used (obd_elm = 1)\n");
   else sniffWanted = true;
 }
 
-static void sniff() {
-  at("sniff");
-  olog("[obd] sniff: listen-only, 3 s\n");
-  twai_stop();
-  twai_driver_uninstall();
-  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)PIN_CAN_TX, (gpio_num_t)PIN_CAN_RX, TWAI_MODE_LISTEN_ONLY);
-  g.rx_queue_len = 32;
-  twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
-  twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-  esp_err_t e = twai_driver_install(&g, &t, &f);
-  if (e == ESP_OK) e = twai_start();
-  if (e != ESP_OK) {
-    olog("[obd]   FAIL: driver in listen-only mode: %s\n", esp_err_to_name(e));
-  } else {
-    constexpr int MAXID = 24;
-    uint32_t ids[MAXID], cnt[MAXID];
-    uint8_t last[MAXID][8];
-    int nIds = 0, frames = 0;
-    const uint32_t t0 = millis();
-    twai_message_t m;
-    while (millis() - t0 < 3000) {
-      if (twai_receive(&m, pdMS_TO_TICKS(50)) != ESP_OK) continue;
-      frames++;
-      int i = 0;
-      while (i < nIds && ids[i] != m.identifier) i++;
-      if (i == nIds && nIds < MAXID) { ids[nIds] = m.identifier; cnt[nIds] = 0; nIds++; }
-      if (i < nIds) { cnt[i]++; memcpy(last[i], m.data, 8); }
-    }
-    twai_status_info_t s = {};
-    twai_get_status_info(&s);
-    olog("[obd]   %d frames, %d IDs; rx errors %lu, bus errors %lu, rx missed %lu\n", frames, nIds,
-         (unsigned long)s.rx_error_counter, (unsigned long)s.bus_error_count, (unsigned long)s.rx_missed_count);
-    for (int i = 0; i < nIds; i++)
-      olog("[obd]   %03lX x%-4lu %02X %02X %02X %02X %02X %02X %02X %02X\n", (unsigned long)ids[i], (unsigned long)cnt[i],
-           last[i][0], last[i][1], last[i][2], last[i][3], last[i][4], last[i][5], last[i][6], last[i][7]);
-    if (frames && !s.bus_error_count) olog("[obd]   bus alive, wiring OK\n");
-    else if (s.bus_error_count) olog("[obd]   errors: CAN-H / CAN-L swapped, a bad contact, or not 500 kbit/s\n");
-    else olog("[obd]   silent: ignition off (bus asleep), or CAN-H / CAN-L not connected\n");
-    twai_stop();
-    twai_driver_uninstall();
+// True: one was asked for and has run (whoever was talking to the car starts over).
+static bool runDiagnostics() {
+  if (!testWanted && !sniffWanted) return false;
+  at(testWanted ? "selfTest" : "sniff");
+  // true: it took the driver down
+  if (testWanted ? obddiag::selfTest(olog, plan.selfTest) : obddiag::sniff(olog)) {
+    if (!canBegin()) setState(OBD_CAN_FAILED);
+    txFailsInRow = 0;
   }
-  if (!canBegin()) setState(OBD_CAN_FAILED);
-  txFailsInRow = 0;
+  testWanted = false;
+  sniffWanted = false;
+  return true;
 }
 
 // ------------------------------------------------------------------ listen-only bus log
@@ -866,11 +745,7 @@ static void listenTask() {
   }
   setState(OBD_LISTEN);
   for (;;) {
-    if (testWanted || sniffWanted) {   // sniff = a 3 s per-ID summary; the log keeps going after it
-      if (testWanted) selfTest(); else sniff();
-      testWanted = false;
-      sniffWanted = false;
-    }
+    runDiagnostics();   // sniff = a 3 s per-ID summary; the log keeps going after it
     at("listen");
     twai_status_info_t s;
     if (twai_get_status_info(&s) == ESP_OK && s.state == TWAI_STATE_STOPPED) twai_start();
@@ -878,13 +753,7 @@ static void listenTask() {
     if (twai_receive(&m, pdMS_TO_TICKS(100)) == ESP_OK && !m.rtr) {
       frames++;
       const uint8_t len = m.data_length_code > 8 ? 8 : m.data_length_code;
-      float v;   // speed and rpm straight from the car's own frames (obdproto::toyota::broadcast)
-      if (!m.extd) switch (obdproto::toyota::broadcast(m.identifier, m.data, len, v)) {
-        case obdproto::toyota::BC_SPEED: store(data.speedKmh, data.speedMs, v); break;
-        case obdproto::toyota::BC_RPM: store(data.rpm, data.rpmMs, v); break;
-        default: break;
-      }
-      if (!m.extd) takeShifter(m.identifier, m.data, len);
+      takeCarFrame(m);   // speed, rpm, lever and gear straight from the car's own frames
       if (rawLog) {
         int i = 0;
         while (i < nIds && seen[i].id != m.identifier) i++;
@@ -948,10 +817,7 @@ static void session() {
     if (elm) {
       if (!obdelm::connected()) return;
     } else {
-      if (testWanted || sniffWanted) {
-        if (testWanted) selfTest(); else sniff();
-        testWanted = false;
-        sniffWanted = false;
+      if (runDiagnostics()) {
         live = false;
         continue;
       }
