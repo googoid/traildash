@@ -32,7 +32,8 @@ static NimBLEAddress foundAddr;
 static bool nameMatches(const std::string& n) {
   std::string l = n;
   for (auto& c : l) c = (char)tolower((unsigned char)c);
-  if (cfg.obdName[0] && l.find(cfg.obdName) != std::string::npos) return true;
+  const Settings s = settings::snapshot();   // a text setting: never read from cfg itself
+  if (s.obdName[0] && l.find(s.obdName) != std::string::npos) return true;
   for (const char* key : OBD_ELM_NAME_KEYS)
     if (l.find(key) != std::string::npos) return true;
   return false;

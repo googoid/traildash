@@ -423,7 +423,7 @@ static const char* handshake(const char* sn) {
 
   // 4. login: MD5(user id + serial) as 32 upper-case hex digits
   char idsn[48];
-  snprintf(idsn, sizeof idsn, "%s%s", cfg.ecoflowUser, sn);
+  snprintf(idsn, sizeof idsn, "%s%s", settings::snapshot().ecoflowUser, sn);
   uint8_t h[16];
   md5((const uint8_t*)idsn, strlen(idsn), h);
   char token[33];

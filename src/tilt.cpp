@@ -90,9 +90,11 @@ static V3 calHalf = {0, 0, 0}, calGyro = {0, 0, 0};
 static float calSq = 0, calGyroSq = 0;
 static float lastSpeed = 0;              // m/s, the newest reading (valid while spdAge is short)
 
-// The sensor axis that points (roughly) forward, from cfg.remoteForward ("+x".."-z").
+// The sensor axis that points (roughly) forward, from remote_forward ("+x".."-z"). Only asked
+// while a mount is worked out, so the copy of the settings costs nothing that matters.
 static V3 forwardAxis() {
-  const char* a = cfg.remoteForward;
+  const Settings s = settings::snapshot();
+  const char* a = s.remoteForward;
   float sg = a[0] == '-' ? -1.f : 1.f;
   char c = a[1];
   return c == 'y' ? v3(0, sg, 0) : c == 'z' ? v3(0, 0, sg) : v3(sg, 0, 0);
