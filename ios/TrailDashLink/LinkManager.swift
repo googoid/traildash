@@ -20,13 +20,15 @@ import CoreLocation
 /// relaunch doesn't build any SwiftUI views.
 ///
 /// Device settings (see DeviceConfig): read on every connect; a change updates `config` at once
-/// (the UI never waits) and is written in the background — one write in flight, later changes
-/// merged into the next one, so a dragged slider doesn't queue up dozens of writes. When the
-/// writes settle, the settings are read back, so the UI shows what the device really applied.
+/// (the UI never waits) and is written in the background, see ConfigSync.
 ///
 /// Pairing (see PairingStatus): on firmware that has it, nothing else is used until the device
 /// says this connection is authorized — at once if nobody paired with it, otherwise after the
 /// app proved its key. Without the right key the link stays `.locked` until `pair()` succeeds.
+///
+/// Everything here runs on the main thread: the Bluetooth and location managers are created
+/// there and call back there, and the UI reads the published state.
+@MainActor
 final class LinkManager: NSObject, ObservableObject {
     static let shared = LinkManager()
 
@@ -119,15 +121,15 @@ final class LinkManager: NSObject, ObservableObject {
     private var proofSent = false       // one try per connection
     private var provingKey = false      // the proof write is in flight
     private var linkStarted = false     // GPS and settings are running on this connection
-    private var pairWaiters: [UUID: CheckedContinuation<PairingStatus?, Never>] = [:]
 
-    private var pendingConfig: [String: String] = [:]   // changed locally, not written yet
-    private var writingConfig: [String: String]?        // the write in flight
+    private var sync = ConfigSync()                     // settings changed here, on their way to the device
     private var lastPoll = Date.distantPast             // last settings re-read for the odometer
-    private var readWaiters: [UUID: CheckedContinuation<DeviceConfig?, Never>] = [:]
     private var commandWaiter: CheckedContinuation<Void, Error>?
     private var commandID = UUID()
-    private var airWaiters: [UUID: CheckedContinuation<AirStatus?, Never>] = [:]
+    // callers waiting for a fresh read of the settings, the air bag sensors, the pairing status
+    private let configReads = ReadWaiters<DeviceConfig>()
+    private let airReads = ReadWaiters<AirStatus>()
+    private let pairReads = ReadWaiters<PairingStatus>()
 
     private var savedPeripheralID: UUID? {
         get { UserDefaults.standard.string(forKey: Keys.peripheral).flatMap(UUID.init) }
@@ -151,12 +153,17 @@ final class LinkManager: NSObject, ObservableObject {
     /// connected device that does nothing.
     private func armSetupDeadline() {
         let number = generation.current
-        DispatchQueue.main.asyncAfter(deadline: .now() + LinkPolicy.setupDeadline) { [weak self] in
+        after(LinkPolicy.setupDeadline) { [weak self] in
             guard let self, let p = self.peripheral,
                   LinkPolicy.setupTimedOut(generation: number, current: self.generation,
                                            connected: p.state == .connected, settled: self.setupSettled) else { return }
             self.retrySetup(p, why: "set-up didn't finish")
         }
+    }
+
+    /// Later, on the main thread like everything here.
+    private func after(_ seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(work) }
     }
 
     /// Drop this connection and come back after a moment (didDisconnect reconnects).
@@ -305,7 +312,7 @@ final class LinkManager: NSObject, ObservableObject {
         guard configState == .ready else { return }
         for (k, v) in changes where config.values[k] != v {
             config.set(k, v)
-            pendingConfig[k] = v
+            sync.change(k, v)
             if k == DeviceConfig.Key.odometer { odoSetByUser = true }   // even 0 is meant then
         }
         flushConfig()
@@ -314,36 +321,26 @@ final class LinkManager: NSObject, ObservableObject {
     func setConfig(_ key: String, _ value: String) { setConfig([key: value]) }
 
     /// Return only a fresh status. A failed read must never confirm an action from cached data.
-    @MainActor
     @discardableResult
     func reloadConfig() async -> DeviceConfig? {
         guard configChar != nil else { return nil }
-        let number = generation.current
-        let result: DeviceConfig? = await withCheckedContinuation { cont in
-            let id = UUID()
-            readWaiters[id] = cont
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                self?.readWaiters.removeValue(forKey: id)?.resume(returning: nil)
-            }
-            readConfig()
-        }
-        return generation.isCurrent(number) ? result : nil   // not another connection's answer
+        return await fresh(configReads) { self.readConfig() }
     }
 
-    private func finishReads(_ result: DeviceConfig?) {
-        let waiters = readWaiters
-        readWaiters.removeAll()
-        for waiter in waiters.values { waiter.resume(returning: result) }
+    /// One fresh read: nil if it failed, timed out, or was answered by another connection than
+    /// the one it was asked of.
+    private func fresh<Value>(_ reads: ReadWaiters<Value>, start: () -> Void) async -> Value? {
+        let number = generation.current
+        let result = await reads.next(start: start)
+        return generation.isCurrent(number) ? result : nil
     }
 
     /// Run an action on the device; returns once the device has accepted it.
-    @MainActor
     func perform(_ command: DeviceCommand) async throws {
         try await write(Data([command.rawValue]), to: controlChar)
     }
 
     /// Calibrate an air bag sensor. Throws unless the device says it was done.
-    @MainActor
     func perform(_ command: AirCommand) async throws {
         let number = generation.current
         try await write(command.data, to: airChar)
@@ -353,34 +350,17 @@ final class LinkManager: NSObject, ObservableObject {
     }
 
     /// Fresh sensor values, nil if the read failed.
-    @MainActor
     @discardableResult
     func reloadAir() async -> AirStatus? {
         #if DEBUG
         if demo { return airStatus }
         #endif
         guard let p = peripheral, let c = airChar, p.state == .connected else { return nil }
-        let number = generation.current
-        let result: AirStatus? = await withCheckedContinuation { cont in
-            let id = UUID()
-            airWaiters[id] = cont
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                self?.airWaiters.removeValue(forKey: id)?.resume(returning: nil)
-            }
-            p.readValue(for: c)
-        }
-        return generation.isCurrent(number) ? result : nil   // not another connection's answer
-    }
-
-    private func finishAirReads(_ result: AirStatus?) {
-        let waiters = airWaiters
-        airWaiters.removeAll()
-        for waiter in waiters.values { waiter.resume(returning: result) }
+        return await fresh(airReads) { p.readValue(for: c) }
     }
 
     /// Make this phone the device's paired phone. The device must be in pairing mode (PAIRING in
     /// its menu). Whichever phone was paired before is locked out.
-    @MainActor
     func pair() async throws {
         let key = PairingStatus.newKey()
         let number = generation.current
@@ -396,26 +376,10 @@ final class LinkManager: NSObject, ObservableObject {
     }
 
     /// Fresh pairing status, nil if the read failed.
-    @MainActor
     @discardableResult
     func reloadPairing() async -> PairingStatus? {
         guard let p = peripheral, let c = pairChar, p.state == .connected else { return nil }
-        let number = generation.current
-        let result: PairingStatus? = await withCheckedContinuation { cont in
-            let id = UUID()
-            pairWaiters[id] = cont
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                self?.pairWaiters.removeValue(forKey: id)?.resume(returning: nil)
-            }
-            p.readValue(for: c)
-        }
-        return generation.isCurrent(number) ? result : nil   // not another connection's answer
-    }
-
-    private func finishPairReads(_ result: PairingStatus?) {
-        let waiters = pairWaiters
-        pairWaiters.removeAll()
-        for waiter in waiters.values { waiter.resume(returning: result) }
+        return await fresh(pairReads) { p.readValue(for: c) }
     }
 
     /// The device's answer to "may this connection use the link?".
@@ -446,7 +410,7 @@ final class LinkManager: NSObject, ObservableObject {
             // or kept alive by GPS); pollOdometerIfDue() is also called with every GPS fix.
             odoTimer?.invalidate()
             odoTimer = Timer.scheduledTimer(withTimeInterval: OdometerRefresh.interval / 2, repeats: true) { [weak self] _ in
-                self?.pollOdometerIfDue()
+                MainActor.assumeIsolated { self?.pollOdometerIfDue() }   // scheduled on the main run loop
             }
         }
         if configChar != nil {
@@ -460,7 +424,6 @@ final class LinkManager: NSObject, ObservableObject {
     // MARK: firmware update (the transfer itself is in FirmwareUpdater)
 
     /// A request on the update's control characteristic; the answer comes through `onOtaStatus`.
-    @MainActor
     func otaControl(_ data: Data) async throws {
         try await write(data, to: otaChar)
     }
@@ -480,7 +443,6 @@ final class LinkManager: NSObject, ObservableObject {
     }
 
     /// One acknowledged write at a time (control, air bag and pairing characteristics).
-    @MainActor
     private func write(_ data: Data, to characteristic: CBCharacteristic?) async throws {
         guard let p = peripheral, p.state == .connected else { throw DeviceLinkError.notConnected }
         guard let c = characteristic else { throw DeviceLinkError.unsupported }
@@ -490,7 +452,7 @@ final class LinkManager: NSObject, ObservableObject {
             let id = UUID()
             commandID = id
             commandWaiter = cont
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            after(3) { [weak self] in
                 guard let self, self.commandID == id, let waiter = self.commandWaiter else { return }
                 self.commandWaiter = nil
                 waiter.resume(throwing: DeviceLinkError.timeout)
@@ -509,19 +471,17 @@ final class LinkManager: NSObject, ObservableObject {
 
     private func readConfig() {
         guard let p = peripheral, let c = configChar, p.state == .connected else {
-            finishReads(nil)
+            configReads.finish(nil)
             return
         }
         p.readValue(for: c)
     }
 
     private func flushConfig() {
-        guard writingConfig == nil, !pendingConfig.isEmpty,
-              let p = peripheral, let c = configChar, p.state == .connected else { return }
-        writingConfig = pendingConfig
-        pendingConfig = [:]
+        guard let p = peripheral, let c = configChar, p.state == .connected,
+              let changes = sync.nextWrite() else { return }
         configSaving = true
-        p.writeValue(DeviceConfig.encode(writingConfig!), for: c, type: .withResponse)
+        p.writeValue(DeviceConfig.encode(changes), for: c, type: .withResponse)
     }
 
     #if DEBUG
@@ -577,15 +537,14 @@ final class LinkManager: NSObject, ObservableObject {
         linkStarted = false
         pairingState = .unsupported
         pairingStatus = nil
-        finishPairReads(nil)
+        pairReads.finish(nil)
         airSupported = false
         airStatus = nil
         configState = .unavailable
-        pendingConfig = [:]
-        writingConfig = nil
+        sync.reset()
         configSaving = false
-        finishReads(nil)
-        finishAirReads(nil)
+        configReads.finish(nil)
+        airReads.finish(nil)
         commandWaiter?.resume(throwing: DeviceLinkError.notConnected)
         commandWaiter = nil
     }
@@ -606,7 +565,7 @@ final class LinkManager: NSObject, ObservableObject {
     private func pollOdometerIfDue() {
         guard OdometerRefresh.pollDue(now: Date(), lastPoll: lastPoll, notifies: odoChar != nil,
                                       ready: configState == .ready && linkStarted,
-                                      busy: writingConfig != nil || !pendingConfig.isEmpty) else { return }
+                                      busy: sync.busy) else { return }
         lastPoll = Date()
         readConfig()
     }
@@ -631,7 +590,9 @@ final class LinkManager: NSObject, ObservableObject {
 
 // MARK: - CoreBluetooth
 
-extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
+// (@preconcurrency: these protocols don't say which thread they call back on. The central
+// manager is created with the main queue, so it is this class's.)
+extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         if let p = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first {
             peripheral = p
@@ -692,7 +653,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         bleState = .connecting
         if retryingSetup {   // our own retry: not at once, or a device that keeps failing is hammered
             retryingSetup = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + LinkPolicy.retryDelay) { [weak self] in
+            after(LinkPolicy.retryDelay) { [weak self] in
                 guard let self, self.enabled, p == self.peripheral, p.state == .disconnected,
                       self.central.state == .poweredOn else { return }
                 self.central.connect(p)
@@ -765,7 +726,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         if c == airChar {
             let status = error == nil ? c.value.flatMap { AirStatus(data: $0) } : nil
             if let status { airStatus = status }
-            finishAirReads(status)
+            airReads.finish(status)
             return
         }
         if c == pairChar {
@@ -775,23 +736,19 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
             } else if pairingState == .checking {
                 pairingState = .locked   // unreadable: never assume the link is open
             }
-            finishPairReads(status)
+            pairReads.finish(status)
             return
         }
         guard c == configChar else { return }
         if error == nil, let data = c.value {
-            // keep local edits that the device hasn't confirmed yet
-            var merged = DeviceConfig(data: data)
-            for (k, v) in (writingConfig ?? [:]).merging(pendingConfig, uniquingKeysWith: { $1 }) {
-                merged.set(k, v)
-            }
+            let merged = sync.merged(DeviceConfig(data: data))   // local edits it hasn't confirmed yet stay
             config = merged
             configState = .ready
             if let km = merged.odometerKm { rememberOdometer(km) }
         } else if configState == .loading {
             configError = error?.localizedDescription ?? "Couldn't read the settings."
         }
-        finishReads(error == nil && c.value != nil ? config : nil)
+        configReads.finish(error == nil && c.value != nil ? config : nil)
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse p: CBPeripheral) {
@@ -804,7 +761,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         let current = OdometerCache.load(savedOdometer, for: device)
         guard let reading = OdometerCache.accept(km: km, at: Date(), from: device, current: current,
                                                  userSet: odoSetByUser) else { return }
-        if writingConfig == nil && pendingConfig.isEmpty { odoSetByUser = false }   // the device has it now
+        if !sync.busy { odoSetByUser = false }   // the device has it now
         lastOdometer = (reading.km, reading.at)
         UserDefaults.standard.set(reading.km, forKey: Keys.odoKm)
         UserDefaults.standard.set(reading.at, forKey: Keys.odoAt)
@@ -822,15 +779,12 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         }
         switch c.uuid {
         case NavProtocol.config:
-            writingConfig = nil
-            if let error {
-                configError = "The setting wasn't changed: \(error.localizedDescription)"
-                pendingConfig = [:]
-            }
-            if pendingConfig.isEmpty {
+            if let error { configError = "The setting wasn't changed: \(error.localizedDescription)" }
+            switch sync.finished(failed: error != nil) {
+            case .readBack:
                 configSaving = false
                 readConfig()   // show what the device applied (values are clamped there)
-            } else {
+            case .write:
                 flushConfig()
             }
         case NavProtocol.control, NavProtocol.air, NavProtocol.pairing, NavProtocol.ota:
@@ -845,7 +799,7 @@ extension LinkManager: CBCentralManagerDelegate, CBPeripheralDelegate {
 
 // MARK: - CoreLocation
 
-extension LinkManager: CLLocationManagerDelegate {
+extension LinkManager: @preconcurrency CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         locationAuth = manager.authorizationStatus
         guard enabled else { return }
