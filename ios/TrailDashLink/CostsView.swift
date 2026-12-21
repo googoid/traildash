@@ -10,9 +10,14 @@ enum CostSeries {
         raw == CostStats.gas ? "Gas" : (ExpenseCategory(rawValue: raw) ?? .other).title
     }
 
-    private static let palette: [Color] = [
-        0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
-    ].map { Color(red: Double($0 >> 16 & 0xff) / 255, green: Double($0 >> 8 & 0xff) / 255, blue: Double($0 & 0xff) / 255) }
+    // (types spelled out: older Swift compilers give up on inferring this expression)
+    private static let hues: [Int] = [0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263]
+    private static let palette: [Color] = hues.map { (rgb: Int) -> Color in
+        let red = Double((rgb >> 16) & 0xff) / 255
+        let green = Double((rgb >> 8) & 0xff) / 255
+        let blue = Double(rgb & 0xff) / 255
+        return Color(red: red, green: green, blue: blue)
+    }
 
     static func color(_ raw: String) -> Color {
         let i = order.firstIndex(of: raw) ?? order.firstIndex(of: ExpenseCategory.other.rawValue)!
