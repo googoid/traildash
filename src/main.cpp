@@ -7,7 +7,7 @@
 //                 restart on every screen. Hold a button until it has filled to do it; tap beside the buttons to close.
 //
 // Core 1: sensor task (remote IMU samples, tilt filter, touch, gestures, buzzer), and at low
-//         priority the SD card and the serial console
+//         priority the SD card and the serial console (console.cpp)
 // Core 0: render task (UI into PSRAM double buffer), NimBLE host (GPS from the iPhone,
 //         samples from the remote IMU, air bag pressures)
 //
@@ -18,6 +18,7 @@
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 #include "config.h"
+#include "app.h"
 #include "board.h"
 #include "sensors.h"
 #include "tilt.h"
@@ -31,6 +32,7 @@
 #include "pairing.h"
 #include "ecoflow.h"
 #include "air.h"
+#include "drive_log.h"
 #include "menu.h"
 #include "ota.h"
 #include "remote.h"
@@ -38,6 +40,7 @@
 #include "storage.h"
 #include "text_ring.h"
 #include "trip.h"
+#include "ui_state.h"
 #include "vehicle.h"
 #include "version.h"
 
@@ -45,23 +48,30 @@
 // The vehicle state (vehicle.h): `vs` belongs to the sensor task, which publishes a copy after
 // every tick; every other task reads `vehicle`. setup() fills `vs` before the tasks start.
 static Vehicle vs;
-static Published<Vehicle> vehicle;
+Published<Vehicle> app::vehicle;
+using app::vehicle;
 
 // Start-up failures and running margins (health.h). `boot` is filled by setup() before the
 // tasks read it; the three times are each written by their own task.
 static health::Boot boot;
+const health::Boot& app::startUp() { return boot; }
 static TaskHandle_t taskHandle[health::TASK_COUNT] = {};
 static std::atomic<uint32_t> sensorTickMaxUs{0}, frameMaxMs{0}, sdLoopMaxMs{0};
 static void raise(std::atomic<uint32_t>& max, uint32_t v) { if (v > max.load(std::memory_order_relaxed)) max = v; }
 
-// Switches and counters that tasks hand each other one at a time.
-struct Shared {
-  std::atomic<bool> debug{false};
-  std::atomic<float> fps{0};
-  std::atomic<bool> testPattern{false};
-  std::atomic<bool> fbCheck{false};
-};
-static Shared sh;
+app::Switches app::sw;
+static app::Switches& sh = app::sw;
+
+// For the console task (app.h): the sensor task itself never prints.
+Published<app::TiltStatus> app::tiltStatus;
+static std::atomic<uint32_t> menuActionNote{0};   // action + 1 in the low byte, ms held above; 0 = none
+bool app::takeMenuAction(int& action, uint32_t& heldMs) {
+  const uint32_t note = menuActionNote.exchange(0);
+  if (!note) return false;
+  action = (int)(note & 0xFF) - 1;
+  heldMs = note >> 8;
+  return true;
+}
 
 // The message over the screen, from any task: text and time change together, so a new one is
 // never shown with the age of the one before (and so dropped at once).
@@ -76,7 +86,7 @@ static volatile int bootMarkCount = 0;
 static void bootMark(const char* stage) {
   if (bootMarkCount < 16) { bootMarks[bootMarkCount] = {stage, (uint32_t)millis()}; bootMarkCount = bootMarkCount + 1; }
 }
-static void printBootMarks() {
+void app::printBootMarks() {
   Serial.print("[boot] ms:");
   for (int i = 0; i < bootMarkCount; i++) Serial.printf(" %s %lu", bootMarks[i].stage, (unsigned long)bootMarks[i].ms);
   Serial.println();
@@ -122,8 +132,16 @@ static size_t takeImu(char* out, size_t size) {   // SD task; the copy runs with
   return n;
 }
 
+bool app::imuRecording(uint32_t& recordsDropped) {
+  if (!imuRing.ready()) return false;
+  portENTER_CRITICAL(&imuMux);
+  recordsDropped = imuDroppedTotal;
+  portEXIT_CRITICAL(&imuMux);
+  return true;
+}
+
 // The margins as they are now (any task: serial 'm', and the SD task for obd.txt).
-static health::Margins sampleMargins() {
+health::Margins app::sampleMargins() {
   health::Margins m;
   for (int t = 0; t < health::TASK_COUNT; t++)
     if (taskHandle[t]) m.stackFree[t] = (uint32_t)uxTaskGetStackHighWaterMark(taskHandle[t]);
@@ -175,14 +193,19 @@ static void changeScreen(int dir) {
   vs.screen = (vs.screen + SCREEN_COUNT + dir) % SCREEN_COUNT;
 }
 
-// Serial console (its own task): what changes the sensor task's state is handed over here
-// and done on its next control tick, like the phone app's actions.
-enum : uint32_t { CON_LEVEL = 1, CON_PEAKS = 2, CON_TRIP = 4, CON_TRIP_B = 8 };
+// Serial console (its own task, console.cpp): what changes the sensor task's state is handed
+// over here and done on its next control tick, like the phone app's actions.
 static std::atomic<uint32_t> consoleCmds{0};
 static std::atomic<int> consoleScreen{-1};   // screen to show, -1 = none asked for
+void app::ask(uint32_t what) { consoleCmds.fetch_or(what); }
+void app::showScreen(int screen) { consoleScreen = screen; }
+
+// Number of the newest drive log file: the SD task counts it, the console prints that file.
+static std::atomic<uint32_t> driveLogNo{0};
+uint32_t app::driveLogNo() { return ::driveLogNo; }
 
 // Let the phone app enroll and the sensors be remembered, for the next minute.
-static void openPairing() {
+void app::openPairing() {
   pairing::openWindow(millis());
   showToast("PAIRING OPEN 60 S");
 }
@@ -208,7 +231,7 @@ static void runAction(menu::Action a, uint32_t now) {
     case menu::ACT_RESET_PEAKS:   resetPeaks(); showToast("PEAKS RESET"); break;
     case menu::ACT_REFRESH_CODES: refreshCodes(); break;
     case menu::ACT_CLEAR_CODES:   clearCodes(); break;
-    case menu::ACT_PAIRING:       openPairing(); break;
+    case menu::ACT_PAIRING:       app::openPairing(); break;
     case menu::ACT_RESTART:       // the SD task gets a moment to write the trips first
       stateSaver.request(); showToast("RESTARTING"); restartAt = (now + 1500) | 1; break;
     default: break;
@@ -229,7 +252,7 @@ static void sensorTask(void*) {
   uint32_t n = 0;
   float pkPitch = 0, pkRoll = 0;           // low-passed for peak capture
   uint32_t lastNavMs = millis();
-  uint32_t lastPrint = 0;
+  app::TiltStatus status;                  // for the console task, which does the printing
   TickType_t wake = xTaskGetTickCount();
   const uint32_t bootMs = millis();
   bool live = false;
@@ -253,7 +276,8 @@ static void sensorTask(void*) {
       tilt::reseed();
       imuRecord(imulog::event(imulog::RESEED, millis()));
       vs.sensorOk = false;
-      Serial.printf("[imu] remote sensor %s\n", live ? "live" : "LOST");
+      status.live = live;
+      status.streams++;
     }
     if (samples.count) imuRecord(imulog::samples(millis(), samples.dt, batch, samples.count));
     for (int i = 0; i < samples.count; i++) {
@@ -304,7 +328,7 @@ static void sensorTask(void*) {
       if (ev.type == menu::Event::PREV) changeScreen(-1);
       else if (ev.type == menu::Event::NEXT) changeScreen(1);
       else if (ev.type == menu::Event::ACTION) {
-        Serial.printf("[menu] action %d after %lu ms on the button\n", ev.action, (unsigned long)(now - pressedAt));
+        menuActionNote = (now - pressedAt) << 8 | (uint32_t)(ev.action + 1);
         runAction(ev.action, now);
       }
       if (gestures.pressed() >= 0 && vs.menuPressed < 0) pressedAt = now;
@@ -332,10 +356,10 @@ static void sensorTask(void*) {
         default: break;
       }
       if (const uint32_t cc = consoleCmds.exchange(0)) {
-        if (cc & CON_LEVEL) startLevel();
-        if (cc & CON_PEAKS) resetPeaks();
-        if (cc & CON_TRIP) resetTrip();
-        if (cc & CON_TRIP_B) resetTripB();
+        if (cc & app::DO_LEVEL) startLevel();
+        if (cc & app::DO_RESET_PEAKS) resetPeaks();
+        if (cc & app::DO_RESET_TRIP) resetTrip();
+        if (cc & app::DO_RESET_TRIP_B) resetTripB();
       }
       if (const int scr = consoleScreen.exchange(-1); scr >= 0 && scr < SCREEN_COUNT) vs.screen = scr;
       blelink::setStatus(storage::mounted(), vs.sensorOk, vs.levelSet, tilt::levelState());
@@ -413,140 +437,13 @@ static void sensorTask(void*) {
       else if (!fresh) vs.courseDeg = -1;   // keep last heading while stopped, drop it when data stops
 
       updateTiltAlarm(pkRoll, pkPitch, vs.sensorOk, vs.leveling, now);
+
+      status.bump = a.bump;
+      tilt::rawGravity(status.acc[0], status.acc[1], status.acc[2]);
+      app::tiltStatus.publish(status);
     }
 
     vehicle.publish(vs);   // this tick, whole, for the other tasks
-
-    // serial debug: 2 Hz
-    if (millis() - lastPrint > 500) {
-      lastPrint = millis();
-      float gx, gy, gz;
-      tilt::rawGravity(gx, gy, gz);
-      if (vs.sensorOk)
-        Serial.printf("pitch %6.1f  roll %6.1f  adapt %.2f  bump %d  acc[sensor] %+.2f %+.2f %+.2f  fps %.0f\n",
-                      a.pitch, a.roll, a.adapt, a.bump, gx, gy, gz, sh.fps.load());
-      else
-        Serial.printf("no sensor (remote IMU %s)  fps %.0f\n", remote::connected() ? "connected, no data" : "not connected", sh.fps.load());
-    }
-  }
-}
-
-// ------------------------------------------------------------------ serial console
-// Low priority, away from the sensor task: printing a log file from the card takes seconds,
-// and reading a number waits for the rest of the line.
-static void consoleTask(void*) {
-  for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(20));
-    blelink::odoTick(millis());   // the phone hears of a new odometer value (here: may wait for the BLE host)
-    while (Serial.available()) {
-      int c = Serial.read();
-      if (c == 'd') sh.debug = !sh.debug;
-      else if (c == 'p') sh.testPattern = !sh.testPattern;
-      else if (c == 'f') sh.fbCheck = true;
-      else if (c == 'l') consoleCmds.fetch_or(CON_LEVEL);
-      else if (c == 'r') consoleCmds.fetch_or(CON_PEAKS);
-      else if (c >= '0' && c < '0' + SCREEN_COUNT) consoleScreen = c - '0';
-      else if (c == 't') consoleCmds.fetch_or(CON_TRIP);
-      else if (c == 'y') printBootMarks();
-      else if (c == 'T') consoleCmds.fetch_or(CON_TRIP_B);
-      else if (c == 'i') {
-        const Vehicle v = vehicle.read();
-        remote::Stats rs = remote::stats();
-        Serial.printf("[remote] %s%s, %lu packets, %lu samples, %lu lost, %lu overflow, %lu late packets, longest wait %lu ms\n",
-                      remote::connected() ? "connected" : "not connected", v.sensorOk ? " (live)" : "",
-                      (unsigned long)rs.packets, (unsigned long)rs.samples, (unsigned long)rs.lost,
-                      (unsigned long)rs.overflow, (unsigned long)rs.gaps, (unsigned long)rs.maxGapMs);
-        if (imuRing.ready()) {
-          portENTER_CRITICAL(&imuMux);
-          const uint32_t dropped = imuDroppedTotal;
-          portEXIT_CRITICAL(&imuMux);
-          Serial.printf("[remote] recording to imu.bin, %lu records dropped\n", (unsigned long)dropped);
-        }
-      }
-      else if (c == 'v') {
-        const Vehicle v = vehicle.read();
-        Serial.printf("[state] screen %u, trip A %.2f km, max %.0f km/h, trip B %.2f km, fuel %.2f L over %.2f km, "
-                      "compared %.2f km, odometer %.1f km, SD %s\n", v.screen, v.tripKm, v.maxKmh, v.tripBKm, v.fuelL,
-                      v.fuelKm, v.cmpGpsKm, (double)v.odoKm,
-                      !storage::mounted() ? "absent" : storage::hadError() ? "error since boot" : "mounted");
-      }
-      else if (c == 'a') {
-        const air::Data d = air::latest();
-        Serial.printf("[air] %s%s, %lu packets, %lu lost, supply %u mV; left %.1f psi (status %u, %.0f mV), "
-                      "right %.1f psi (status %u, %.0f mV)\n", air::connected() ? "connected" : "not connected",
-                      d.live ? " (live)" : "", (unsigned long)d.packets, (unsigned long)d.lost, d.supplyMv,
-                      d.psi[0], d.status[0], d.mv[0], d.psi[1], d.status[1], d.mv[1]);
-      }
-      else if (c == 'e') ecoflow::printStatus();
-      else if (c == 'u') {   // "u<digits>": EcoFlow account user ID (saved to config.txt like a phone app change)
-        char line[48] = "ecoflow_user=";
-        size_t n = strlen(line);
-        uint32_t t0 = millis();
-        while (n < sizeof line - 1 && millis() - t0 < 500) {
-          int d = Serial.read();
-          if (d < 0) { delay(2); continue; }
-          if (d == '\n' || d == '\r') break;
-          line[n++] = (char)d;
-        }
-        line[n] = 0;
-        if (settings::update(line))
-          Serial.printf("[ef] ecoflow_user %s\n", cfg.ecoflowUser[0] ? "set" : "cleared");
-        else Serial.println("[ef] invalid user ID");
-      }
-      else if (c == 'C') {   // "C<key> = <value>": any config.txt setting, saved like a phone app change
-        char line[128];
-        size_t n = 0;
-        uint32_t t0 = millis();
-        while (n < sizeof line - 1 && millis() - t0 < 500) {
-          int d = Serial.read();
-          if (d < 0) { delay(2); continue; }
-          if (d == '\n' || d == '\r') break;
-          line[n++] = (char)d;
-        }
-        line[n] = 0;
-        Serial.printf("[config] %s: %s (some settings need a restart)\n", line,
-                      settings::update(line) ? "set" : "rejected");
-      }
-      else if (c == 'w') openPairing();
-      else if (c == 'W') { pairing::forget(); Serial.println("[pair] pairing forgotten: the BLE link is open"); }
-      else if (c == 'k') obd::requestSelfTest();
-      else if (c == 'x') obd::requestSniff();
-      else if (c == 'n') obd::printStatus();
-      else if (c == 's') storage::listFiles();
-      else if (c == 'o') storage::printFile("obd.txt", 32 * 1024);
-      else if (c == 'b') {   // "b" = end of the probe log, "b<KB>" = that many KB from its end
-        long kb = Serial.parseInt();
-        storage::printFile("probe.txt", (kb > 0 ? kb : 32) * 1024);
-      }
-      else if (c == 'g') {   // newest drive log (the current one is still being written)
-        char name[24];
-        uint32_t no = saved.logNo;
-        for (int k = 0; k < 2 && no > 0; k++, no--) {
-          snprintf(name, sizeof name, "logs/%05lu.csv", (unsigned long)no);
-          storage::printFile(name, 8 * 1024);
-        }
-      }
-      else if (c == 'c') {   // "c<number>": that drive log
-        char name[24];
-        snprintf(name, sizeof name, "logs/%05ld.csv", Serial.parseInt());
-        storage::printFile(name, 256 * 1024);
-      }
-      else if (c == 'm') {
-        char line[400];
-        sampleMargins().format(line, sizeof line);
-        Serial.print(line);
-        if (boot.any()) {
-          boot.describe(line, sizeof line);
-          Serial.printf("[boot] FAILED at start-up: %s\n", line);
-        }
-        Serial.printf("[mem] internal free %u KB (largest %u KB), DMA free %u KB (largest %u KB), PSRAM %u KB\n",
-                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-                      (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
-                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
-                      (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
-                      (unsigned)(ESP.getFreePsram() / 1024));
-      }
-    }
   }
 }
 
@@ -557,12 +454,6 @@ static void stripCb(uint16_t* buf, int y0, int rows, void* ctx) {
 static uint32_t hashCb(int y0, int rows, void* ctx) {
   return ui::stripHash(y0, rows, *(const UiState*)ctx);
 }
-// Whole-degree readout with hysteresis: the shown value only moves once the
-// angle is clearly past the rounding boundary, so the number never flickers.
-static float holdDeg(float shown, float v) {
-  return fabsf(v - shown) > 0.5f + DISPLAY_HYST_DEG ? roundf(v) : shown;
-}
-
 // Write a new level reference to flash. The RGB panel must be stopped for that
 // (see board::displayPause), so the screen blanks for a moment.
 static void saveLevel() {
@@ -608,102 +499,25 @@ static void renderTask(void*) {
     uint32_t nowUs = micros();
     float dt = (nowUs - last) * 1e-6f;
     last = nowUs;
-    const Vehicle v = vehicle.read();   // one tick's values for the whole frame
-    // smoothing is done in the tilt filter; only the readout hysteresis here
-    st.pitch = holdDeg(st.pitch, v.pitch);
-    st.roll = holdDeg(st.roll, v.roll);
-    st.peakRollL = v.peakRollL; st.peakRollR = v.peakRollR;
-    st.peakPitchUp = v.peakPitchUp; st.peakPitchDn = v.peakPitchDn;
-    st.screen = (Screen)v.screen;
-    st.menuOpen = v.menuOpen;
-    st.menuPressed = v.menuPressed;
-    st.holdProgress = v.holdProgress;
-    st.leveling = v.leveling;
-    st.levelSet = v.levelSet;
-    st.sensorOk = v.sensorOk;
-    st.updatePct = (int8_t)ota::percent();
-    const Toast note = toast.read();   // ui.cpp shows it for its first 2.6 s
-    st.toast = note.text;
-    st.toastAge = (millis() - note.at) * 1e-3f;
-    if (const char* failure = boot.note(); failure && (!st.toast || st.toastAge >= 2.6f)) {
-      st.toast = failure;   // a start-up failure stays on the screen between the other messages
-      st.toastAge = 1.f;
-    }
-    st.t = (millis() - bootMs) * 1e-3f;
-    st.adapt = v.adapt;
-    st.fps = sh.fps;
-    st.debug = sh.debug;
-    st.testPattern = sh.testPattern;
-    st.nav = v.nav;
-    st.gps = v.gps;
-    st.obdNote = v.obdNote;
-    st.speedKmh = v.speedKmh;
-    st.maxKmh = v.maxKmh;
-    st.tripKm = v.tripKm;
-    st.tripBKm = v.tripBKm;
-    st.obdState = v.obdState;
-    // rpm arrives a few times a second: ease towards it so the rev needle sweeps
-    st.gear = v.gear;
-    st.selector = v.selector;
-    if (v.rpm < -900 || st.rpm < -900) st.rpm = v.rpm;
-    else st.rpm += (v.rpm - st.rpm) * fminf(1.f, dt / 0.15f);
-    st.coolantC = v.coolantC; st.volts = v.volts;
-    st.intakeC = v.intakeC; st.loadPct = v.loadPct;
-    st.fuelLph = v.fuelLph; st.fuelL100 = v.fuelL100;
-    st.avgL100 = v.fuelKm >= 1. ? v.fuelL / v.fuelKm * 100. : -999;
-    st.obdKmh = v.obdKmh; st.gpsKmh = v.gpsKmh;
-    st.cmpKm = v.cmpGpsKm;
-    st.speedCorrPct = cfg.speedCorrPct;
-    if (!trip::comparison(v.totals(), st.speedCorrPct, st.cmpPct, st.cmpSuggestPct)) st.cmpPct = st.cmpSuggestPct = -999;
-    if (st.screen == SCREEN_DTC) {   // fault codes
-      static_assert(DTC_SHOWN <= obd::DTC_MAX, "the screen lists more codes than obd keeps");
-      const obd::Dtcs d = obd::dtcs();
-      st.dtcState = st.obdState != obd::OBD_LIVE ? DTC_NO_CAR : !d.ms ? DTC_READING : d.ok ? DTC_READ : DTC_NO_ANSWER;
-      st.dtcMil = d.mil;
-      st.dtcCount[0] = d.stored; st.dtcCount[1] = d.pending;
-      for (int i = 0; i < DTC_SHOWN; i++) {
-        obdproto::dtcText(d.storedCode[i], st.dtc[0][i]);
-        obdproto::dtcText(d.pendingCode[i], st.dtc[1][i]);
-      }
-    }
-    {   // EcoFlow Delta 2 (power screen)
-      const ecoflow::Data e = ecoflow::latest();
-      const uint32_t nowMs = millis();
-      const auto& live = e.live;
-      const bool pd = live.inW >= 0 && nowMs - live.pdMs < EF_STALE_MS;
-      const bool ems = nowMs - live.emsMs < EF_STALE_MS;
-      st.efState = e.state;
-      st.efNote = e.note;
-      st.efSoc = e.charge(nowMs);
-      st.efInW = pd ? live.inW : -1;
-      st.efOutW = pd ? live.outW : -1;
-      st.efAcInW = pd ? live.acInW : -1;
-      st.efDcInW = pd ? live.dcInW : -1;
-      st.efLimit = ems ? live.chargeLimit : -1;
-      const bool charging = pd && live.inW > 0 && live.inW >= live.outW;
-      st.efMinutes = !ems ? -1 : charging ? live.minToFull : live.minToEmpty;
-    }
-    {   // air bags
-      const air::Data d = air::latest();
-      for (int i = 0; i < AIR_LINK_CHANNELS; i++) {
-        const uint8_t cell = !d.live ? AIRCELL_NO_SENSOR
-                           : d.status[i] == AIR_OK ? AIRCELL_OK
-                           : d.status[i] == AIR_WIRE ? AIRCELL_WIRE
-                           : d.status[i] == AIR_OVER ? AIRCELL_OVER : AIRCELL_NO_SUPPLY;
-        if (cell == AIRCELL_OK)   // no hysteresis from a value that was not shown
-          st.airPsi[i] = st.airCell[i] == AIRCELL_OK ? holdDeg(st.airPsi[i], d.psi[i]) : roundf(d.psi[i]);
-        st.airCell[i] = cell;
-      }
-    }
-    // heading: ease along the shortest way round, so the compass ring turns smoothly
-    if (v.courseDeg < 0) st.courseDeg = -1;
-    else if (st.courseDeg < 0) st.courseDeg = v.courseDeg;
-    else {
-      float d = fmodf(v.courseDeg - st.courseDeg + 540.f, 360.f) - 180.f;
-      float c = st.courseDeg + d * fminf(1.f, dt / 0.25f);
-      if (fabsf(d) < 0.05f) c = v.courseDeg;
-      st.courseDeg = fmodf(c + 360.f, 360.f);
-    }
+    // what this frame shows (ui_state.cpp)
+    uistate::Inputs in;
+    in.v = vehicle.read();   // one tick's values for the whole frame
+    in.dt = dt;
+    in.nowMs = millis();
+    in.t = (in.nowMs - bootMs) * 1e-3f;
+    const Toast note = toast.read();
+    in.toast = note.text;
+    in.toastAt = note.at;
+    in.bootNote = boot.note();
+    in.updatePct = ota::percent();
+    in.fps = sh.fps;
+    in.debug = sh.debug;
+    in.testPattern = sh.testPattern;
+    in.speedCorrPct = cfg.speedCorrPct;
+    if (in.v.screen == SCREEN_DTC) in.dtcs = obd::dtcs();
+    in.ef = ecoflow::latest();
+    in.air = air::latest();
+    uistate::update(st, in);
 
     ui::prepare(st);
     if (board::drawFrame(ui::background(st), stripCb, hashCb, &st) < 0) {
@@ -791,10 +605,6 @@ static void loadFromSd() {
   }
 }
 
-static void fmtOpt(char* b, size_t n, bool ok, const char* fmt, float v) {
-  if (ok) snprintf(b, n, fmt, v); else b[0] = 0;
-}
-
 // Low priority: level reference, peaks/trip, drive log. SD writes can take
 // tens of ms, so none of this runs in the sensor or render task.
 static void storageTask(void*) {
@@ -812,10 +622,12 @@ static void storageTask(void*) {
     logRequested = cfg.log;
     if (!logRequested) { stopLog(false); return; }
     uint32_t next = saved.logNo + 1;
-    logOn = storage::logOpen(next,
-                     "t_s,pitch,roll,speed_kmh,speed_src,course,rpm,coolant_c,intake_c,load_pct,throttle_pct,obd_volts,maf_gs,fuel_lph,gear,selector,trip_a_km,trip_b_km,air_left_psi,air_right_psi\n");
+    char header[256];
+    drivelog::header(header, sizeof header);
+    logOn = storage::logOpen(next, header);
     if (!logOn) { showToast("LOG OPEN FAILED"); return; }
     saved.logNo = next;
+    driveLogNo = next;
     stateSaver.request();
   };
   updateLog();
@@ -897,31 +709,13 @@ static void storageTask(void*) {
 
     if (logOn && now - lastLog >= (uint32_t)(cfg.logIntervalS * 1000)) {
       lastLog = now;
-      obd::Data o = obd::latest();
-      bool live = o.state == obd::OBD_LIVE || o.state == obd::OBD_LISTEN;
-      char spd[8], crs[8], rpm[8], cool[8], intk[8], load[8], thr[8], volt[8], maf[8], fuel[8], gear[4], airL[8], airR[8], line[256];
-      fmtOpt(spd, sizeof spd, v.speedKmh >= 0, "%.0f", v.speedKmh);
-      fmtOpt(crs, sizeof crs, v.courseDeg >= 0, "%.0f", v.courseDeg);
-      fmtOpt(rpm, sizeof rpm, live && obd::fresh(o.rpmMs), "%.0f", o.rpm);
-      fmtOpt(cool, sizeof cool, live && obd::fresh(o.coolantMs, 10000), "%.0f", o.coolantC);
-      fmtOpt(intk, sizeof intk, live && obd::fresh(o.intakeMs, 10000), "%.0f", o.intakeC);
-      fmtOpt(load, sizeof load, live && obd::fresh(o.loadMs, 10000), "%.0f", o.loadPct);
-      fmtOpt(thr, sizeof thr, live && obd::fresh(o.throttleMs, 10000), "%.0f", o.throttlePct);
-      fmtOpt(volt, sizeof volt, live && obd::fresh(o.voltsMs, 20000), "%.1f", o.volts);
-      fmtOpt(maf, sizeof maf, live && obd::fresh(o.mafMs), "%.2f", o.mafGs);
-      fmtOpt(fuel, sizeof fuel, v.fuelLph > -900, "%.2f", v.fuelLph);
-      fmtOpt(gear, sizeof gear, v.gear > 0, "%.0f", v.gear);
-      const air::Data ad = air::latest();   // empty without a valid reading
-      fmtOpt(airL, sizeof airL, ad.ok(0), "%.1f", ad.psi[0]);
-      fmtOpt(airR, sizeof airR, ad.ok(1), "%.1f", ad.psi[1]);
-      const char sel[2] = {v.selector, 0};
-      const char* src = v.nav == NAV_OBD ? "obd" : v.nav == NAV_LIVE ? "gps" : "";
-      char pit[8], rol[8];   // empty while there is no sensor
-      fmtOpt(pit, sizeof pit, v.sensorOk, "%.1f", v.pitch);
-      fmtOpt(rol, sizeof rol, v.sensorOk, "%.1f", v.roll);
-      snprintf(line, sizeof line, "%.1f,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%.3f,%.3f,%s,%s\n", now * 1e-3f, pit,
-               rol, spd, src, crs, rpm, cool, intk, load, thr, volt, maf, fuel, gear, sel, (double)v.tripKm,
-               (double)v.tripBKm, airL, airR);
+      drivelog::Row r;
+      r.nowMs = now;
+      r.v = v;
+      r.obd = obd::latest();
+      r.air = air::latest();
+      char line[256];
+      drivelog::row(line, sizeof line, r);
       if (!storage::logWrite(line)) stopLog(true);
     }
     if (logOn && now - lastSync >= LOG_SYNC_S * 1000) {
@@ -949,7 +743,7 @@ static void storageTask(void*) {
       n = ob ? ecoflow::takeLog(ob, 4096) : 0;
       if (n) storage::appendText("ecoflow.txt", ob, n);
       // margins (health.h): a line in obd.txt when one got worse, at most every 30 s
-      if (worst.worsen(sampleMargins())) healthNews = true;
+      if (worst.worsen(app::sampleMargins())) healthNews = true;
       if (healthNews && ob && (!lastHealth || now - lastHealth >= 30000)) {
         healthNews = false;
         lastHealth = now | 1;
@@ -997,6 +791,7 @@ void setup() {
   bootMark("panel");
   // SD card after the display (shares the panel's init SPI pins), before the first frame (settings, screen)
   loadFromSd();
+  driveLogNo = saved.logNo;
   loadPairing();
   bootMark("sd");
   // A firmware update waiting on the card: install it now, while nothing is shown yet. The
@@ -1037,7 +832,7 @@ void setup() {
     boot.fail(P_TASK_SD);
   // stack in PSRAM like the others: while flash is written (level saved without a card) the
   // display is paused and no other task runs
-  if (xTaskCreatePinnedToCoreWithCaps(consoleTask, "console", 6144, nullptr, 1, &taskHandle[T_CONSOLE], 1,
+  if (xTaskCreatePinnedToCoreWithCaps(console::task, "console", 6144, nullptr, 1, &taskHandle[T_CONSOLE], 1,
                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
     boot.fail(P_TASK_CONSOLE);
   if (boot.any()) {
