@@ -5,12 +5,14 @@
 #include "tilt.h"
 
 // Shared with the iOS app — keep in sync with ios/TrailDashLink/NavProtocol.swift
+// (tools/test/protocol_test.cpp compares the UUIDs and numbers of this link with the app's)
 #define NAV_SERVICE_UUID "CCCF9685-6127-47E1-9884-2E68EF1D44A3"
 #define NAV_CHAR_UUID    "1CCA3ED6-DCF2-4A66-A435-AB5016547E5A"
 
 // Settings (same service). Text, "key=value" lines, '\n'-separated:
 //   read   "v=1", device status (card, sensor, level, leveling: 0/1, read-only),
-//          level_result=idle|running|applied|interrupted|timeout (last attempt, read-only),
+//          level_result=idle|running|applied|interrupted|timeout|moving|bad_axis (last attempt,
+//          read-only),
 //          "odo=<km>" (total distance, 0.1 km; left out until the device has read its card),
 //          sd_error=0|1 (config load or SD write failed since boot, read-only),
 //          "fw=<git revision>" (read-only),
@@ -23,6 +25,15 @@
 //          not config.txt), e.g. to add a drive it missed.
 #define CFG_CHAR_UUID    "1219E800-95D4-4A08-9572-1D76DCB4B1FF"
 #define CFG_PROTO_VER    1
+// level_result as the app reads it (ios: LevelAttempt in DeviceConfig.swift)
+inline const char* levelResultName(tilt::LevelState s) {
+  return s == tilt::LevelState::Running ? "running"
+       : s == tilt::LevelState::Applied ? "applied"
+       : s == tilt::LevelState::Interrupted ? "interrupted"
+       : s == tilt::LevelState::TimedOut ? "timeout"
+       : s == tilt::LevelState::Moving ? "moving"
+       : s == tilt::LevelState::BadAxis ? "bad_axis" : "idle";
+}
 #define CFG_MAX_LEN      384
 // Actions: write one byte. The device confirms with a toast on its screen.
 #define CTRL_CHAR_UUID   "CA5380E5-BE5F-4B00-8875-DB58900DAEAC"

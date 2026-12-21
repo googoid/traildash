@@ -122,12 +122,7 @@ class CfgCb : public NimBLECharacteristicCallbacks {
     }
     const uint8_t st = __atomic_load_n(&status, __ATOMIC_RELAXED);
     const auto level = static_cast<tilt::LevelState>(st >> 3);
-    const char* result = level == tilt::LevelState::Running ? "running"
-                       : level == tilt::LevelState::Applied ? "applied"
-                       : level == tilt::LevelState::Interrupted ? "interrupted"
-                       : level == tilt::LevelState::TimedOut ? "timeout"
-                       : level == tilt::LevelState::Moving ? "moving"
-                       : level == tilt::LevelState::BadAxis ? "bad_axis" : "idle";
+    const char* result = levelResultName(level);
     portENTER_CRITICAL(&mux);
     const double odo = odoKm;
     const bool odoKnown = odoValid;

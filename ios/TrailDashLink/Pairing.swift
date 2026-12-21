@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Who may use TrailDash's Bluetooth link — keep in sync with src/pairing.h.
+/// Who may use TrailDash's Bluetooth link — keep in sync with src/pairing.h
+/// (tools/test/protocol_test.cpp compares the numbers).
 ///
 /// The link is unencrypted, so the device only accepts a phone that holds its pairing key.
 /// Pairing needs a physical action on the device (PAIRING in its menu): for a minute
@@ -15,6 +16,7 @@ struct PairingStatus: Equatable {
 
     private static let flagPaired: UInt8 = 1, flagWindow: UInt8 = 2, flagAuthorized: UInt8 = 4
     private static let flagIMU: UInt8 = 8, flagAir: UInt8 = 16
+    private static let opEnroll: UInt8 = 1, opProve: UInt8 = 2
 
     /// A phone is paired: connections that can't prove the key are refused.
     var paired: Bool
@@ -42,11 +44,11 @@ struct PairingStatus: Equatable {
 
     /// Write this to prove the key on this connection.
     func proof(key: Data) -> Data {
-        Data([2]) + Data(HMAC<SHA256>.authenticationCode(for: nonce, using: SymmetricKey(data: key)))
+        Data([Self.opProve]) + Data(HMAC<SHA256>.authenticationCode(for: nonce, using: SymmetricKey(data: key)))
     }
 
     /// Write this to make `key` the device's pairing key (accepted while its window is open).
-    static func enroll(key: Data) -> Data { Data([1]) + key }
+    static func enroll(key: Data) -> Data { Data([opEnroll]) + key }
 
     static func newKey() -> Data {
         var g = SystemRandomNumberGenerator()

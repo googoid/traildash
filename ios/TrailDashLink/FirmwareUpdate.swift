@@ -93,9 +93,16 @@ enum FirmwareServer {
     }
 }
 
-/// The device's side of an update — keep in sync with src/ota.h.
+/// The device's side of an update — keep in sync with src/ota.h
+/// (tools/test/protocol_test.cpp compares the numbers).
 struct OtaStatus: Equatable {
-    enum State: UInt8 { case idle = 0, receiving, verifying, saving, staged, failed }
+    static let version: UInt8 = 1, length = 12
+    enum State: UInt8 { case idle = 0, receiving = 1, verifying = 2, saving = 3, staged = 4, failed = 5 }
+    /// Why the device refused or gave up (ota::Error); others are shown by number.
+    enum Failure: UInt8 {
+        case notPaired = 2, noCard = 3, size = 4, memory = 5, moving = 6, stalled = 7
+        case checksum = 8, image = 9, card = 10, aborted = 11, link = 12
+    }
 
     let state: State
     let error: UInt8
@@ -107,7 +114,7 @@ struct OtaStatus: Equatable {
 
     init?(data: Data) {
         let b = [UInt8](data)
-        guard b.count >= 12, b[0] == 1, let state = State(rawValue: b[1]) else { return nil }
+        guard b.count >= Self.length, b[0] == Self.version, let state = State(rawValue: b[1]) else { return nil }
         func u32(_ i: Int) -> Int { Int(b[i]) | Int(b[i + 1]) << 8 | Int(b[i + 2]) << 16 | Int(b[i + 3]) << 24 }
         self.state = state
         error = b[2]
@@ -116,35 +123,35 @@ struct OtaStatus: Equatable {
         size = u32(8)
     }
 
-    /// Why the device refused or gave up (ota::Error).
     var failure: String {
-        switch error {
-        case 2: "TrailDash takes updates only from its paired phone. Pair this phone first."
-        case 3: "TrailDash has no SD card. It needs one to install an update."
-        case 4: "The firmware doesn't fit on TrailDash."
-        case 5: "TrailDash is out of memory. Restart it and try again."
-        case 6: "Stop the car first: the screen goes dark while the update installs."
-        case 7: "TrailDash stopped receiving the update. Stay close to it and try again."
-        case 8: "The update arrived damaged. Try again."
-        case 9: "This file isn't TrailDash firmware."
-        case 10: "TrailDash couldn't write the update to its SD card."
-        case 11: "The update was cancelled."
-        case 12: "The connection was lost during the update."
-        default: "TrailDash refused the update (error \(error))."
+        switch Failure(rawValue: error) {
+        case .notPaired: "TrailDash takes updates only from its paired phone. Pair this phone first."
+        case .noCard: "TrailDash has no SD card. It needs one to install an update."
+        case .size: "The firmware doesn't fit on TrailDash."
+        case .memory: "TrailDash is out of memory. Restart it and try again."
+        case .moving: "Stop the car first: the screen goes dark while the update installs."
+        case .stalled: "TrailDash stopped receiving the update. Stay close to it and try again."
+        case .checksum: "The update arrived damaged. Try again."
+        case .image: "This file isn't TrailDash firmware."
+        case .card: "TrailDash couldn't write the update to its SD card."
+        case .aborted: "The update was cancelled."
+        case .link: "The connection was lost during the update."
+        case nil: "TrailDash refused the update (error \(error))."
         }
     }
 }
 
 enum OtaProtocol {
     static let dataHeader = 4
+    private static let opBegin: UInt8 = 1, opFinish: UInt8 = 2, opAbort: UInt8 = 3
 
     private static func u32(_ v: Int) -> Data {
         Data((0..<4).map { UInt8(truncatingIfNeeded: v >> (8 * $0)) })
     }
 
-    static func begin(size: Int, checksum: Data) -> Data { Data([1]) + u32(size) + checksum }
-    static let finish = Data([2])
-    static let abort = Data([3])
+    static func begin(size: Int, checksum: Data) -> Data { Data([opBegin]) + u32(size) + checksum }
+    static let finish = Data([opFinish])
+    static let abort = Data([opAbort])
     /// One data packet: the bytes of `image` from `offset`.
     static func packet(_ image: Data, offset: Int, length: Int) -> Data {
         let start = image.startIndex + offset
