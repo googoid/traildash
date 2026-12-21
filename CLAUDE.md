@@ -23,6 +23,11 @@ one fact per file. The repo is public, so keep them free of personal data.
 
 - Build: `~/.platformio/penv/bin/pio run`. Upload (`-t upload`) only when the user says the device is connected.
 - Filter tuning lives in `src/config.h` (`TILT_*`); the filter is `src/tilt.cpp`.
+- A new setting is one row in the table in `src/settings.cpp` (plus its member in `src/settings.h`, and its
+  key in `ios/TrailDashLink/DeviceConfig.swift` if the app shows it). Text settings are read through
+  `settings::snapshot()`, never from `cfg` directly.
+- The sensor task (`src/main.cpp`) must not print or block: leave messages for the console task (`src/app.h`).
+- After changes run `tools/test/run.sh` and `tools/preview/check.sh` (README, "Checks").
 
 ## Enclosure CAD
 

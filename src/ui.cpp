@@ -1086,7 +1086,7 @@ uint32_t stripHash(int y0, int rows, const UiState& s) {
   return h;
 }
 
-void renderStrip(uint16_t* buf, int y0, int rows, const UiState& s) {
+void renderStrip(uint16_t* buf, int y0, int rows, const UiState&) {
   gfx.setTarget(buf, y0, rows);
   gfx.resetClip();
   gfx.playback(buf, y0, rows);

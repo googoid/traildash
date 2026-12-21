@@ -441,13 +441,22 @@ Logs: `/incl/obd.txt` (serial `o`) has the bus status, start-up failures and mem
 - `obd.cpp` — the CAN driver and the polling task; `obd_proto.cpp` — what the replies mean: putting
   single and multi-frame answers together with their deadlines, the ELM327's text answers, the
   mode-01 values, the Toyota gear and selector blocks; `obd_elm.cpp` — the Bluetooth ELM327 adapter
-  (fallback, `obd_elm = 1`).
+  (fallback, `obd_elm = 1`); `obd_diag.cpp` — the wiring diagnostics (serial `k` and `x`).
 - `vehicle.h` — the vehicle state the sensor task owns, and the whole copies of it that the render,
   SD and console tasks read.
 - `trip.cpp` — trips, odometer, fuel use and the car-vs-GPS comparison, from the OBD speed, the GPS
   speed and the mass airflow.
 - `main.cpp` — the tasks: sensors (250 Hz tilt filter, touch, alarm) and rendering, both watched by
-  the task watchdog (a 5 s hang restarts the device); SD card and serial console at low priority.
+  the task watchdog (a 5 s hang restarts the device); SD card and serial console (`console.cpp`) at
+  low priority. The sensor task never prints: what it has to say is left for the console task, so a
+  log file being printed can't hold it up.
+- `ui_state.cpp` — what a frame shows, from the vehicle state, the fault codes, the power station
+  and the air bags (what counts as stale, readout hysteresis, easing of the needles);
+  `drive_log.cpp` — the drive log's columns, names and cells in one table.
+- `settings.cpp` — every setting is one row of a table (key, who may change it, how it is read and
+  written, its comment in config.txt); config.txt, the phone's settings and the checks of both are
+  made from it. A new setting: its member in `settings.h`, one row, and for the app its key in
+  `DeviceConfig.swift`.
 - `gfx.cpp` — small antialiased vector renderer (polygons, arcs, gradients, dithering, smooth fonts).
 - `board.cpp` — ST7701 RGB panel with two PSRAM frame buffers. Frames are drawn in 16-row strips in
   internal SRAM and moved to/from PSRAM by GDMA (the CPU path to PSRAM is too slow); strips whose
@@ -466,9 +475,20 @@ tools/preview/build.sh     # renders all screens to preview/*.png
 ```
 
 `tools/preview/check.sh` renders them into a temporary directory and compares the pixels with the
-checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, the vehicle state, start-up failures and margins, tilt, the IMU recording and
-controls, air pressure, trips and fuel, OBD replies, pairing, the EcoFlow frames, and the app's status, pairing
-and car log logic (Swift, macOS).
+checked-in PNGs. `tools/test/run.sh` runs the host tests: settings, storage, UI strips, the vehicle state, what a frame shows and
+the drive log's rows, start-up failures and margins, tilt, the IMU recording and
+controls, air pressure, trips and fuel, OBD replies, pairing, the EcoFlow frames, and the app's status, settings
+sync, pairing and car log logic (Swift, macOS). Three of them guard what no single test sees:
+
+- The C++ tests are built with AddressSanitizer and UBSan, so reading or writing out of bounds stops
+  a test even where its checks pass (`TRAILDASH_SANITIZE=0` builds without them).
+- `protocol_test.cpp` compares the Bluetooth link's UUIDs, commands, flags and setting names in the
+  firmware's headers with the app's Swift sources.
+- `fuzz_test.cpp` feeds random input, made from valid examples, to everything that takes bytes from
+  outside (the phone's writes, the firmware update, sensor packets, CAN frames, the ELM adapter's
+  text, EcoFlow frames, the files read back from the card): 20000 inputs per parser on every run,
+  `TRAILDASH_FUZZ_ITERATIONS=1000000 .pio/test/fuzz_test` for a longer one. A failure prints the
+  input and the command that repeats it.
 
 The picture at the top of this page is made from those renders:
 `enclosure/.venv/bin/python tools/gen_hero.py`.
