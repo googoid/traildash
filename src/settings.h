@@ -45,7 +45,10 @@ inline float fuelGPerL(uint8_t fuel) { return fuel == FUEL_LPG ? FUEL_LPG_G_PER_
 inline const char* fuelName(uint8_t fuel) { return fuel == FUEL_LPG ? "lpg" : "petrol"; }
 
 namespace settings {
-// Consistent copy for work that spans multiple settings or an entire frame.
+// Consistent copy for work that spans multiple settings or an entire frame, and for every
+// text setting (remote_forward, obd_name, ecoflow_user): a change replaces cfg as a whole, so
+// a string read from cfg itself while that happens can come out half old, half new. Single
+// numbers and switches may be read from cfg directly.
 Settings snapshot();
 // Calls fn for every "key = value" line ('#' starts a comment; spaces trimmed).
 // Returns false if a malformed or oversized line was skipped.
@@ -57,6 +60,11 @@ size_t format(char* out, size_t size);
 
 // Phone app (BLE, see ble.h): the current cfg as bare "key=value" lines ...
 size_t formatCompact(char* out, size_t size);
+// The settings there are, in config.txt order: the key of number i (null past the last), and
+// whether the phone app sees and changes it.
+const char* key(size_t i, bool* phone = nullptr);
+// "key = value" lines: is one of them only read at power-up (CAN mode, logs, the ELM adapter)?
+bool needsRestart(const char* text);
 // Local changes, including the serial EcoFlow ID command.
 bool update(const char* text);
 // BLE writes can only change compact settings and the odometer. A negative
