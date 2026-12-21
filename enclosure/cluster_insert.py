@@ -10,9 +10,11 @@ the insert pushes into the speedometer opening of the cluster bezel:
   rotate the roll reading). Its flat edge is only ~47 mm below the circle
   centre, less than the display radius, so the display sits SHIFT mm above
   the centre of the opening
-- front flange sits on the silver bezel ring (outer edge a circle about the display
-  centre, so the display is centred in it; flat at the bottom) and
-  hides the gap; its lip covers the enclosure rim, so only the glass shows
+- front flange sits on the silver bezel ring and hides the gap. Its upper edge is a
+  circle about the display centre, so the display is centred in it; its lower edge is
+  a slightly larger circle about the OPENING centre, so it also covers the opening's
+  lower corners; flat at the bottom. Its lip covers the enclosure rim, so only the
+  glass shows
 - six spiral leaf springs on the round part push the insert down onto the flat
   and centre it sideways. They sit deep in the opening (12-29 mm behind the
   flange, the top ones deepest), on the straight part of the bezel wall, so they
@@ -65,11 +67,14 @@ SHIFT      = TUBE_R + FLAT_CLEAR - FLAT_Y   # display centre above opening centr
 OY         = -SHIFT                    # opening centre (y) in display coords
 SHOE_Y     = OY - FLAT_Y + FLAT_CLEAR  # insert bottom face (y)
 # The display sits SHIFT above the opening centre (the flat stops it going lower),
-# so the flange's outer edge is a circle about the DISPLAY centre: the display is
-# exactly centred in it. Kept small enough to stay on the silver bezel at the top;
-# that leaves a thin crescent of the opening (up to ~2 mm) uncovered at the lower
-# corners, which is accepted.
+# so the flange's upper edge is a circle about the DISPLAY centre: the display is
+# exactly centred in it. Kept small enough to stay on the silver bezel at the top.
+# That circle alone left a crescent of the opening open at each lower corner (3-4 mm
+# in the car), so the lower edge is a circle about the OPENING centre that overlaps
+# the opening by CORNER_OVER; the two are joined by their common tangents.
 RING_R     = 66.0
+CORNER_OVER = 3.5                      # lower edge overlaps the opening by this
+LOW_R      = OPEN_D / 2 + CORNER_OVER
 SHOE_W     = 22.0                      # flat bottom pad; the bottom hook's taper cut splits it in two
 LIP_IN_R   = E.POCKET_R + 0.3          # front lip covers the enclosure rim only
 LIP_T      = 1.2                       # lip thickness in front of the enclosure
@@ -209,9 +214,17 @@ def hook(ang):
 
 
 def flange():
-    """Circle RING_R about the display centre, flat at the bottom."""
+    """Circle RING_R about the display centre on top, circle LOW_R about the opening
+    centre below, joined by their common tangents; flat at the bottom."""
     flat = OY - FLAT_Y - FLANGE_OVER
-    return (cq.Workplane("XY").workplane(offset=FRONT).circle(RING_R).extrude(FLANGE_T)
+    phi = math.degrees(math.asin((LOW_R - RING_R) / SHIFT))   # tangent points' angle
+    outline = (cq.Workplane("XY").workplane(offset=FRONT)
+               .moveTo(*polar(RING_R, phi))
+               .threePointArc((0, RING_R), polar(RING_R, 180 - phi))
+               .lineTo(*polar(LOW_R, 180 - phi, OY))
+               .threePointArc((0, OY - LOW_R), polar(LOW_R, phi, OY))
+               .close())
+    return (outline.extrude(FLANGE_T)
             .intersect(cq.Workplane("XY").workplane(offset=FRONT - 1)
                        .center(0, flat + 200).rect(400, 400).extrude(FLANGE_T + 2)))
 
@@ -278,7 +291,9 @@ def check(body):
     # how much of the opening the flange leaves open
     hole = d_shape(OPEN_D / 2, OY - FLAT_Y, FRONT, FLANGE_BACK).val()
     bare = hole.cut(flange().val()).Volume()
-    print(f"opening left uncovered by the flange (lower corners, accepted): {bare / FLANGE_T:.0f} mm2")
+    print(f"opening left uncovered by the flange: {bare / FLANGE_T:.1f} mm2", "OK" if bare < 1e-3 else "GAP")
+    if bare >= 1e-3:
+        raise SystemExit("flange does not cover the opening")
     # the window for the glass must be open all the way through
     win = cq.Solid.makeCylinder(LIP_IN_R - 0.05, TUBE_END - FRONT + 2, cq.Vector(0, 0, FRONT - 1))
     blk = body.val().intersect(win).Volume()
