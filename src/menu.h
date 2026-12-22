@@ -3,7 +3,8 @@
 //
 //  Tap left / right half   previous / next screen
 //  Hold                    opens the menu: the screen's own actions, then the ones every screen has
-//  In the menu             hold a button until it has filled = do it; tap beside the buttons = close
+//  In the menu             hold a button until it has filled = do it; tap beside the buttons = close.
+//                          Switches (Item::tap) work with a tap, and the menu stays open to show the result
 #pragma once
 #include "ui.h"
 
@@ -13,6 +14,7 @@ enum Action : uint8_t {
   ACT_NONE = 0,
   ACT_RESET_TRIP, ACT_RESET_TRIP_B, ACT_RESET_AVERAGE, ACT_SET_LEVEL, ACT_RESET_PEAKS,
   ACT_REFRESH_CODES, ACT_CLEAR_CODES,
+  ACT_AC, ACT_USB, ACT_12V,   // the power station's outputs, in efproto::Output order
   ACT_PAIRING, ACT_RESTART,   // on every screen
 };
 
@@ -21,10 +23,11 @@ struct Item {
   const char* label;
   bool global;           // on every screen
   int16_t x, y, w, h;    // the button
+  bool tap;              // a switch: a tap is enough
 };
-constexpr int MAX_ITEMS = 4;
+constexpr int MAX_ITEMS = 5;
 
-// The buttons of a screen's menu, top to bottom; returns how many.
+// The buttons of a screen's menu, top to bottom (switches side by side in one row); returns how many.
 int items(Screen screen, Item out[MAX_ITEMS]);
 // Which button is at x, y: its index, or -1 for free space.
 int hit(Screen screen, int x, int y);

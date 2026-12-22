@@ -53,7 +53,9 @@ int main() {
       for (int cx : {it[i].x + 0, it[i].x + it[i].w})
         for (int cy : {it[i].y + 0, it[i].y + it[i].h})
           assert((cx - 240) * (cx - 240) + (cy - 240) * (cy - 240) < 236 * 236);
-      if (i) assert(it[i].y >= it[i - 1].y + it[i - 1].h);
+      if (i) assert(it[i].y >= it[i - 1].y + it[i - 1].h ||
+                    (it[i].tap && it[i - 1].tap && it[i].y == it[i - 1].y && it[i].x >= it[i - 1].x + it[i - 1].w));
+      assert(it[i].tap == (it[i].action >= menu::ACT_AC && it[i].action <= menu::ACT_12V));
     }
     assert(menu::hit((Screen)s, 240, 20) == -1 && menu::hit((Screen)s, 20, 240) == -1);
   }
@@ -63,7 +65,9 @@ int main() {
   assert(item(SCREEN_DTC, 0).action == menu::ACT_REFRESH_CODES && item(SCREEN_DTC, 1).action == menu::ACT_CLEAR_CODES);
   for (Screen s : {SCREEN_DUAL, SCREEN_PEAKS})
     assert(item(s, 0).action == menu::ACT_SET_LEVEL && item(s, 1).action == menu::ACT_RESET_PEAKS);
-  assert(item(SCREEN_POWER, 0).global && item(SCREEN_AIR, 0).global);
+  assert(item(SCREEN_POWER, 0).action == menu::ACT_AC && item(SCREEN_POWER, 1).action == menu::ACT_USB &&
+         item(SCREEN_POWER, 2).action == menu::ACT_12V);
+  assert(item(SCREEN_AIR, 0).global);
 
   {   // taps: sides of the display, at once on release; a sideways drag is still just a tap
     Finger f;
@@ -112,6 +116,34 @@ int main() {
     f.hold(240, 20, 100);
     assert(f.g.pressed() == -1 && f.g.progress() == 0);
     assert(f.hold(b.x + 150, b.y + 30, 3000).type == Event::NONE);
+    assert(f.lift().type == Event::NONE && f.g.open());
+  }
+  {   // a switch: a tap does it, once, on release; the menu stays open for the next one
+    Finger f;
+    f.screen = SCREEN_POWER;
+    const menu::Item ac = item(SCREEN_POWER, 0), v12 = item(SCREEN_POWER, 2), pair = item(SCREEN_POWER, 3);
+    // the touch that opens the menu doesn't press the switch under it
+    assert(f.hold(ac.x + 40, ac.y + 40, MENU_HOLD_MS + 400).type == Event::NONE);
+    assert(f.lift().type == Event::NONE && f.g.open());
+    for (const menu::Item& b : {ac, v12, ac}) {
+      assert(f.hold(b.x + 40, b.y + 40, 60).type == Event::NONE && f.g.pressed() >= 0);
+      const Event e = f.lift();
+      assert(e.type == Event::ACTION && e.action == b.action && f.g.open() && f.g.pressed() == -1);
+      assert(f.lift(200).type == Event::NONE);
+    }
+    // held long: still one action, no filling
+    assert(f.hold(ac.x + 40, ac.y + 40, LONG_PRESS_MS * 2).type == Event::NONE && f.g.progress() == 0);
+    assert(f.lift().type == Event::ACTION);
+    // slid off, to the next switch: nothing
+    f.hold(ac.x + 40, ac.y + 40, 60);
+    f.hold(v12.x + 40, v12.y + 40, 60);
+    assert(f.lift().type == Event::NONE && f.g.open());
+    // a touch the controller lost: nothing
+    f.hold(ac.x + 40, ac.y + 40, 60);
+    f.g.cancel();
+    assert(f.lift().type == Event::NONE);
+    // the others there still have to be held
+    f.hold(pair.x + 40, pair.y + 30, 100);
     assert(f.lift().type == Event::NONE && f.g.open());
   }
   {   // tap beside the buttons closes; it doesn't change the screen

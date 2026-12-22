@@ -62,6 +62,8 @@ struct UiState {
   int efAcInW = -1, efDcInW = -1;       // input split: AC charger / XT60 (car, solar)
   int efMinutes = -1;                   // to full while charging, to empty while discharging
   int efLimit = -1;                     // charge limit, %
+  int8_t efOut[3] = {-1, -1, -1};       // outputs AC, USB, 12 V: 1 on, 0 off, -1 unknown
+  bool efOutBusy[3] = {};               // being switched to that, not confirmed yet
   // air bag screen: left, right
   uint8_t airCell[2] = {AIRCELL_NO_SENSOR, AIRCELL_NO_SENSOR};   // AirCell
   float airPsi[2] = {0, 0};             // whole psi, valid while AIRCELL_OK

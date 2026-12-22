@@ -5,6 +5,7 @@
 //  Hold           opens the action menu (menu.h): the screen's own actions (reset trip A / trip B /
 //                 the speed-check average, set level, reset peaks, refresh / clear fault codes), then pairing and
 //                 restart on every screen. Hold a button until it has filled to do it; tap beside the buttons to close.
+//                 The power screen's AC / USB / 12 V switches need only a tap.
 //
 // Core 1: sensor task (remote IMU samples, tilt filter, touch, gestures, buzzer), and at low
 //         priority the SD card and the serial console (console.cpp)
@@ -231,6 +232,11 @@ static void runAction(menu::Action a, uint32_t now) {
     case menu::ACT_RESET_PEAKS:   resetPeaks(); showToast("PEAKS RESET"); break;
     case menu::ACT_REFRESH_CODES: refreshCodes(); break;
     case menu::ACT_CLEAR_CODES:   clearCodes(); break;
+    case menu::ACT_AC:
+    case menu::ACT_USB:
+    case menu::ACT_12V:           // the button itself shows the result
+      if (!ecoflow::toggle((efproto::Output)(a - menu::ACT_AC))) showToast("NOT CONNECTED");
+      break;
     case menu::ACT_PAIRING:       app::openPairing(); break;
     case menu::ACT_RESTART:       // the SD task gets a moment to write the trips first
       stateSaver.request(); showToast("RESTARTING"); restartAt = (now + 1500) | 1; break;
@@ -516,6 +522,7 @@ static void renderTask(void*) {
     in.speedCorrPct = cfg.speedCorrPct;
     if (in.v.screen == SCREEN_DTC) in.dtcs = obd::dtcs();
     in.ef = ecoflow::latest();
+    in.nowMs = millis();   // again: a heartbeat since then would count as age 4 billion ms, and blank the values
     in.air = air::latest();
     uistate::update(st, in);
 

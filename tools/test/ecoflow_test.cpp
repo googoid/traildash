@@ -200,6 +200,58 @@ int main() {
     unit.endSession(nullptr);
     CHECK(unit.state == ecoflow::EF_SEARCHING && st.inW < 0 && unit.charge(0) == -1);
   }
+  {   // switch commands: byte for byte what the app sends (cmds above)
+    struct { Output o; bool on; int cmd; } t[] = {{OUT_AC, true, 0}, {OUT_AC, false, 1}, {OUT_12V, true, 2}, {OUT_USB, false, 3}};
+    for (auto& c : t) {
+      const SwitchCmd s = switchOutput(c.o, c.on);
+      uint8_t out[64];
+      const size_t n = buildPacket(out, 0x21, s.dst, s.cmdSet, s.cmdId, s.payload, s.len);
+      auto want = hex(cmds[c.cmd]);
+      CHECK(n == want.size() && !memcmp(out, want.data(), n));
+    }
+  }
+  {   // outputs: what the unit reports, and switching them
+    std::vector<uint8_t> pd(147, 0), inv(67, 0);
+    pd[24] = 1;
+    Frame fp{2, 0x02, 0x21, 0x20, 0x02, pd.data(), (uint16_t)pd.size()};
+    Frame fi{2, 0x04, 0x21, 0x20, 0x02, inv.data(), (uint16_t)inv.size()};
+    ecoflow::Data u;
+    CHECK(!u.toggle(OUT_AC, 100) && u.want[OUT_AC] == -1);   // not connected
+    u.state = ecoflow::EF_LIVE;
+    CHECK(!u.toggle(OUT_AC, 100));                           // no heartbeat yet
+    CHECK(apply(fp, u.live, 1000) == PD);
+    CHECK(u.output(OUT_USB, 1000) == 1 && u.output(OUT_12V, 1000) == 0 && u.output(OUT_AC, 1000) == 0);
+    CHECK(u.toggle(OUT_USB, 1000) && u.want[OUT_USB] == 0 && !u.sent[OUT_USB]);
+    u.sent[OUT_USB] = true;
+    CHECK(u.toggle(OUT_USB, 1100) && u.want[OUT_USB] == 0 && u.sent[OUT_USB]);   // a second tap: still the same one
+    u.settle(1200);
+    CHECK(u.want[OUT_USB] == 0);      // not done yet
+    pd[24] = 0;
+    apply(fp, u.live, 1500);
+    u.settle(1500);
+    CHECK(u.want[OUT_USB] == -1 && u.output(OUT_USB, 1500) == 0);
+    // AC: the inverter's word counts while it is fresh, else the PD's
+    inv[45] = 1;
+    CHECK(u.toggle(OUT_AC, 1600) && u.want[OUT_AC] == 1);
+    CHECK(apply(fi, u.live, 1700) == INV);
+    u.settle(1700);
+    CHECK(u.want[OUT_AC] == -1 && u.output(OUT_AC, 1700) == 1);
+    apply(fp, u.live, 1700 + EF_STALE_MS);
+    CHECK(u.output(OUT_AC, 1700 + EF_STALE_MS) == 0);
+    // the unit doesn't obey: given up; a lost link forgets it
+    uint32_t t = 10000;
+    apply(fp, u.live, t);
+    CHECK(u.toggle(OUT_12V, t));
+    u.settle(t + EF_SWITCH_MS - 1);
+    CHECK(u.want[OUT_12V] == 1);
+    u.settle(t + EF_SWITCH_MS);
+    CHECK(u.want[OUT_12V] == -1);
+    CHECK(u.toggle(OUT_12V, t));
+    u.endSession(nullptr);
+    CHECK(u.want[OUT_12V] == -1 && u.output(OUT_12V, t) == -1);
+    fi.len = 45;
+    CHECK(apply(fi, u.live, t) == NONE);   // too short
+  }
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;
 }

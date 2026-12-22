@@ -972,6 +972,21 @@ static void pageDots(const UiState& s) {
   }
 }
 
+// Switch: lit while the output is on, half lit until the unit confirms it.
+static void switchButton(const UiState& s, const menu::Item& b, bool pressed) {
+  const int out = b.action - menu::ACT_AC;
+  const int on = s.efOut[out];
+  const bool busy = s.efOutBusy[out];
+  const bool lit = on == 1 && !busy;
+  const uint32_t fill = lit ? ACCENT : busy && on == 1 ? scaleColor(ACCENT, 0.4f) : 0x1D2A37;
+  const uint32_t text = lit ? 0x03060A : on < 0 ? DIM : TXT;
+  const int x = b.x + b.w / 2;
+  if (pressed) gfx.roundRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6, 25, Paint(TXT));
+  gfx.roundRect(b.x, b.y, b.w, b.h, 22, Paint(fill));
+  gfx.text(font_med, b.label, x, b.y + 42, text, 0);
+  gfx.text(font_tiny, busy ? "..." : on < 0 ? "--" : on ? "ON" : "OFF", x, b.y + 66, lit ? 0x03060A : DIM, 0);
+}
+
 // The screen dimmed, with its buttons (menu.h). The held button fills from the left. Pairing is red and restart amber, the screen's own buttons plain.
 static void actionMenu(const UiState& s) {
   gfx.rect(0, 0, 480, 480, Paint(0x03060A, 0.88f));
@@ -979,6 +994,7 @@ static void actionMenu(const UiState& s) {
   const int n = menu::items(s.screen, it);
   for (int i = 0; i < n; i++) {
     const menu::Item& b = it[i];
+    if (b.tap) { switchButton(s, b, i == s.menuPressed); continue; }
     const float r = b.h / 2.f;
     const int textY = b.y + b.h / 2 + 9;
     const uint32_t c = b.action == menu::ACT_PAIRING ? RED : b.action == menu::ACT_RESTART ? AMBER : ACCENT;
@@ -1000,7 +1016,7 @@ static void actionMenu(const UiState& s) {
       gfx.resetClip();
     }
   }
-  gfx.text(font_tiny, "hold a button to use it", CX, 428, DIM, 0);
+  gfx.text(font_tiny, it[0].tap ? "tap a switch, hold others" : "hold a button to use it", CX, 428, DIM, 0);
 }
 
 static void overlays(const UiState& s) {

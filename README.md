@@ -74,6 +74,7 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 | Tap the right / left half | Next / previous screen: speed → engine → inclinometer → peaks → speed check → power → air bags → fault codes. The screen shown is remembered across power-ups (SD card). |
 | Hold (½ s) | Opens the **menu**: the screen's own actions, then the ones every screen has |
 | In the menu: hold a button 1.3 s | The button fills while held, then its action runs. Let go early or slide off and nothing happens. |
+| In the menu: tap a switch (power screen) | Turns that output on or off; the menu stays open |
 | In the menu: tap beside the buttons | Closes it (it also closes after 10 s left alone) |
 
 | Menu button | On | Effect |
@@ -84,6 +85,7 @@ To see the UI without any hardware: `tools/preview/build.sh` renders every scree
 | RESET TRIP B | engine | Reset trip B and average fuel use |
 | RESET AVERAGE | speed check | Restart the car-vs-GPS average |
 | REFRESH | fault codes | Read the fault codes again |
+| AC, USB, 12 V (switches) | power | Turn the EcoFlow's outputs on and off with a **tap**, no holding |
 | CLEAR CODES | fault codes | **Clear the car's fault codes** (standing still, ignition on) |
 | PAIRING (red) | every screen | Open Bluetooth **pairing** for a minute (see [Pairing](#pairing)) |
 | RESTART (amber) | every screen | Restart TrailDash (trips are saved first) |
@@ -262,6 +264,9 @@ All read directly over Bluetooth (`src/ecoflow.cpp`), no cloud.
     -d '{"email":"YOU@EXAMPLE.COM","password":"'"$(printf %s 'YOUR-PASSWORD' | base64)"'","scene":"IOT_APP","userType":"ECOFLOW","appVersion":"1.0.0","oauth":{"bundleId":"com.ef.EcoFlow"}}' \
     | grep -o '"userId":"[0-9]*"'
   ```
+- **Outputs**: the screen's menu has switches for AC, USB and 12 V (the car socket). A tap is enough. A
+  switch is lit while the unit reports that output on and shows *...* until the unit confirms the change;
+  if it hasn't within 8 s the switch goes back to the real state. They need the connection above (`--` without it).
 - The Delta 2 takes **one Bluetooth connection**: while TrailDash is connected the EcoFlow app
   can't reach it over Bluetooth (Wi-Fi still works), and while the app is connected the unit
   doesn't advertise at all (*LOOKING FOR DELTA 2*). After a refused login TrailDash leaves it

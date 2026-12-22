@@ -125,10 +125,18 @@ static void powerStation() {
   in.ef.live.inW = 0;
   uistate::update(st, in);
   assert(st.efMinutes == 600);  // discharging: time to empty
+  assert(st.efOut[0] == -1 && st.efOut[1] == -1 && !st.efOutBusy[1]);   // not reported
+  in.ef.live.on[efproto::OUT_AC] = 1; in.ef.live.on[efproto::OUT_USB] = 0; in.ef.live.on[efproto::OUT_12V] = 0;
+  assert(in.ef.toggle(efproto::OUT_USB, in.nowMs));
+  uistate::update(st, in);
+  assert(st.efOut[0] == 1 && st.efOut[1] == 1 && st.efOut[2] == 0);
+  assert(!st.efOutBusy[0] && st.efOutBusy[1] && !st.efOutBusy[2]);
+  in.ef.want[efproto::OUT_USB] = -1;
   // heartbeats that stopped: nothing stale is shown
   in.nowMs += EF_STALE_MS;
   uistate::update(st, in);
   assert(st.efInW == -1 && st.efOutW == -1 && st.efLimit == -1 && st.efMinutes == -1);
+  assert(st.efOut[0] == -1 && st.efOut[1] == -1 && st.efOut[2] == -1);
 }
 
 static void airBags() {

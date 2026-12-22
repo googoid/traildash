@@ -78,6 +78,13 @@ Data latest() {
   return d;
 }
 
+bool toggle(efproto::Output o) {
+  portENTER_CRITICAL(&mux);
+  const bool ok = data.toggle(o, millis());
+  portEXIT_CRITICAL(&mux);
+  return ok;
+}
+
 // ------------------------------------------------------------------ scan
 static volatile bool found = false;
 static volatile bool connectWanted = false;   // set by the task: look for a unit to connect to
@@ -184,7 +191,7 @@ static bool handleFrame(const efproto::Frame& f, efproto::Frame* auth) {
   const uint32_t now = millis();
   portENTER_CRITICAL(&mux);
   const efproto::Kind k = efproto::apply(f, data.live, now);
-  if (k != efproto::NONE) {
+  if (k == efproto::PD || k == efproto::EMS) {
     lastHeartMs = now;
     if (k == efproto::PD) { lastPdLen = f.len; memcpy(lastPd, f.payload, f.len); }
     else { lastEmsLen = f.len; memcpy(lastEms, f.payload, f.len); }
@@ -296,6 +303,26 @@ static bool sendPacket(uint8_t dst, uint8_t cmdSet, uint8_t cmdId, const uint8_t
   size_t e = encrypt(pkt, n, enc);
   if (!e) return false;
   return send(out, efproto::buildEnc(out, 1, enc, (uint16_t)e));
+}
+
+// Send the switch commands asked for since the last call (toggle()).
+static void sendSwitches() {
+  for (int i = 0; i < efproto::OUTPUTS; i++) {
+    portENTER_CRITICAL(&mux);
+    data.settle(millis());
+    const int8_t want = data.sent[i] ? -1 : data.want[i];
+    if (want >= 0) data.sent[i] = true;
+    portEXIT_CRITICAL(&mux);
+    if (want < 0) continue;
+    static const char* const names[] = {"AC", "USB", "12V"};
+    const efproto::SwitchCmd c = efproto::switchOutput((efproto::Output)i, want);
+    const bool ok = sendPacket(c.dst, c.cmdSet, c.cmdId, c.payload, c.len);
+    elog("[ef] switch %s %s%s\n", names[i], want ? "on" : "off", ok ? "" : ": write failed");
+    if (ok) continue;
+    portENTER_CRITICAL(&mux);
+    data.want[i] = -1;
+    portEXIT_CRITICAL(&mux);
+  }
 }
 
 static constexpr size_t REPLY_MAX = 300;
@@ -499,6 +526,7 @@ static const char* session(int encType, const char* sn) {
   while (client->isConnected()) {
     if (!memLogged && millis() - streamStart > 10000) { memLogged = true; memLog("streaming"); }
     process(0, 0, nullptr, nullptr, nullptr);
+    sendSwitches();
     if (millis() - lastHeartMs > EF_NO_DATA_MS) {
       elog("[ef] no heartbeat for %u s (%lu bytes received)\n", EF_NO_DATA_MS / 1000, (unsigned long)rawBytes);
       return "no data from the unit";
@@ -520,6 +548,10 @@ void printStatus() {
                 d.charge(millis()), d.live.inW, d.live.acInW, d.live.dcInW, d.live.outW, d.live.minToFull,
                 d.live.minToEmpty, d.live.chargeLimit,
                 (unsigned long)rawBytes, (unsigned long)dropped);
+  const uint32_t now = millis();
+  Serial.printf("[ef] outputs (1 on, 0 off, -1 unknown): AC %d (inverter %d, PD %d), USB %d, 12V %d\n",
+                d.output(efproto::OUT_AC, now), d.live.invAc, d.live.on[efproto::OUT_AC],
+                d.output(efproto::OUT_USB, now), d.output(efproto::OUT_12V, now));
   uint8_t* buf = dump;
   if (!buf) return;
   for (int w = 0; w < 2; w++) {

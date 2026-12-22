@@ -35,6 +35,10 @@ static void powerStation(UiState& st, const ecoflow::Data& e, uint32_t nowMs) {
   st.efAcInW = pd ? live.acInW : -1;
   st.efDcInW = pd ? live.dcInW : -1;
   st.efLimit = ems ? live.chargeLimit : -1;
+  for (int i = 0; i < efproto::OUTPUTS; i++) {
+    st.efOutBusy[i] = e.want[i] >= 0;
+    st.efOut[i] = st.efOutBusy[i] ? e.want[i] : (int8_t)e.output((efproto::Output)i, nowMs);
+  }
   const bool charging = pd && live.inW > 0 && live.inW >= live.outW;
   st.efMinutes = !ems ? -1 : charging ? live.minToFull : live.minToEmpty;
 }

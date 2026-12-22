@@ -86,8 +86,16 @@ int main(int argc, char** argv) {
     {"menu_dtc",      mk(SCREEN_DTC, 0.f, 0.f)},
     {"dtc_off",       mk(SCREEN_DTC, 0.f, 0.f)},
     {"dtc_reading",   mk(SCREEN_DTC, 0.f, 0.f)},
+    {"menu_power",    mk(SCREEN_POWER, 0.f, 0.f)},
+    {"menu_power_off", mk(SCREEN_POWER, 0.f, 0.f)},
     {"update",        mk(SCREEN_SPEED, 0.f, 0.f)},
   };
+  {   // the power station's switches: AC on, USB being turned on, 12 V off under the finger; and not connected
+    UiState& e = shots[41].s;
+    e.efState = 3; e.efSoc = 64; e.efInW = 0; e.efOutW = 58; e.menuOpen = true; e.menuPressed = 2;
+    e.efOut[0] = 1; e.efOut[1] = 1; e.efOutBusy[1] = true; e.efOut[2] = 0;
+    shots[42].s.menuOpen = true;
+  }
   {   // firmware update coming in from the phone
     UiState& e = shots[sizeof shots / sizeof shots[0] - 1].s;
     e.nav = NAV_OBD; e.speedKmh = 0; e.selector = 'N'; e.tripKm = 48.6f; e.tripBKm = 612.7f; e.updatePct = 42;

@@ -18,6 +18,8 @@
 //                                       AC in u16 @112, DC (XT60: car / solar) in u16 @116
 //   src 0x03, 0x20/0x02  EMS heartbeat: charge limit u8 @12, minutes to full u32 @17 (5939 = none),
 //                                       minutes to empty u32 @21, soc float @26
+// Outputs that are on (1): USB u8 @24, 12 V u8 @33 and AC u8 @120 of the PD heartbeat; the inverter's own
+// heartbeat (src 0x04, cmd_id 0x02) has AC u8 @45. Switching them: switchOutput() below.
 //
 // Encrypted firmware (advertised encryption type 7) wraps everything in "EncPacket" frames:
 //   5A 5A | type<<4 | 01 | length (payload + 2) LE | payload | CRC-16/ARC of all before, LE
@@ -92,6 +94,8 @@ inline uint16_t u16(const uint8_t* p) { return p[0] | (uint16_t)p[1] << 8; }
 inline uint32_t u32(const uint8_t* p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 inline float f32(const uint8_t* p) { uint32_t v = u32(p); float f; memcpy(&f, &v, 4); return f; }
 
+enum Output : uint8_t { OUT_AC = 0, OUT_USB, OUT_12V, OUTPUTS };
+
 struct Charge {
   float percent = -1;
   uint32_t ms = 0;
@@ -110,14 +114,22 @@ struct State {
   int   minToFull = -1;    // as the unit estimates it
   int   minToEmpty = -1;
   int   chargeLimit = -1;  // max charge level set in the EcoFlow app, %
+  int8_t on[OUTPUTS] = {-1, -1, -1};   // from the PD heartbeat: 1 on, 0 off, -1 not reported
+  int8_t invAc = -1;       // AC output as the inverter itself reports it
+  uint32_t invMs = 0;
 };
 
-enum Kind { NONE = 0, PD = 1, EMS = 2 };
+enum Kind { NONE = 0, PD = 1, EMS = 2, INV = 3 };
 
 // Apply one frame to st. Returns which heartbeat it was (NONE: not used).
 inline Kind apply(const Frame& f, State& st, uint32_t now) {
-  if (f.cmdSet != 0x20 || f.cmdId != 0x02) return NONE;
   const uint8_t* p = f.payload;
+  if (f.src == 0x04 && f.cmdId == 0x02 && f.len >= 46) {   // ha-ef-ble takes any command set here
+    st.invAc = p[45] == 1;
+    st.invMs = now;
+    return INV;
+  }
+  if (f.cmdSet != 0x20 || f.cmdId != 0x02) return NONE;
   if (f.src == 0x02 && f.len >= 19) {
     st.pdMs = now;
     if (p[14] <= 100) st.pdSoc = {(float)p[14], now};
@@ -125,6 +137,9 @@ inline Kind apply(const Frame& f, State& st, uint32_t now) {
     st.inW = u16(p + 17);
     st.acInW = f.len >= 118 ? u16(p + 112) : -1;
     st.dcInW = f.len >= 118 ? u16(p + 116) : -1;
+    st.on[OUT_USB] = f.len > 24 ? p[24] == 1 : -1;
+    st.on[OUT_12V] = f.len > 33 ? p[33] == 1 : -1;
+    st.on[OUT_AC] = f.len > 120 ? p[120] == 1 : -1;
     return PD;
   }
   if (f.src == 0x03 && f.len >= 25) {
@@ -178,6 +193,17 @@ inline size_t buildPacket(uint8_t* out, uint8_t src, uint8_t dst, uint8_t cmdSet
   const uint16_t c = crc16(out, HDR + len);
   out[HDR + len] = c & 0xFF; out[HDR + len + 1] = c >> 8;
   return HDR + len + 2;
+}
+
+// The command that turns an output on or off: where it goes, and its payload.
+struct SwitchCmd { uint8_t dst, cmdSet, cmdId, len, payload[7]; };
+inline SwitchCmd switchOutput(Output o, bool on) {
+  const uint8_t v = on ? 1 : 0;
+  switch (o) {
+    case OUT_AC:  return {0x05, 0x20, 0x42, 7, {v, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}};   // FF: leave X-Boost, voltage... as set
+    case OUT_USB: return {0x02, 0x20, 0x22, 1, {v}};
+    default:      return {0x05, 0x20, 0x51, 1, {v}};
+  }
 }
 
 // EncPacket around payload (already encrypted for type 1); returns its length (payload + 8).

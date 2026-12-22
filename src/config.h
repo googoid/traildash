@@ -53,6 +53,7 @@
 // EcoFlow Delta 2 power station over BLE (power screen). It allows one BLE connection:
 // close the EcoFlow app (or turn the phone's Bluetooth off) for TrailDash to connect.
 #define EF_STALE_MS          5000    // no heartbeat for this long -> values show "--"
+#define EF_SWITCH_MS         8000    // an output that hasn't switched this long after a tap: show its real state again
 #define EF_NO_DATA_MS        15000   // connected but no readable frame this long -> reconnect
 
 // Speed comparison screen: car (OBD) vs GPS
