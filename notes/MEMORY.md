@@ -14,3 +14,5 @@
 - [UART header = CAN](uart-header-can.md) — CAN transceiver on GPIO43/44; cut off while the UART USB-C port is plugged in, use the native one
 - [Boot time](boot-time.md) — ~0.6 s to the first frame (was 3.9); serial `y` prints the stages; esp_restart sometimes hangs ~1 s
 - [Firmware server](firmware-server.md) — host in ios/Local.xcconfig (FIRMWARE_HOST), nginx /traildash/, publish with tools/publish_firmware.sh
+- [Always publish firmware](always-publish-firmware.md) — after every finished firmware change: commit, then tools/publish_firmware.sh
+- [Always publish firmware](always-publish-firmware.md) — after every finished firmware change: commit, then tools/publish_firmware.sh
