@@ -63,6 +63,27 @@ struct CarLogTest {
                               Fill(date: day(2026, 1, 20), km: 2200, litres: 50, amd: 1)])
         precondition(typo.outOfOrder == 2 && typo.distanceKm == 1200)
 
+        // an empty tank: the km from there to the next fill-up were on petrol, not gas
+        typealias Empty = FuelStats.Empty
+        let ran = FuelStats(fills, empties: [Empty(date: day(2026, 1, 9), km: 1300), Empty(date: day(2026, 1, 19), km: 1900)])
+        precondition(ran.petrolKm == 200 && ran.distanceKm == 1000 && ran.gasKm == 800)
+        precondition(near(ran.litresPer100km, 15.625) && near(ran.amdPerKm, 25750.0 / 800))
+        precondition(s.petrolKm == 0 && s.gasKm == 1000)
+        // tapped twice on one tank: it ran out the first time
+        precondition(FuelStats(fills, empties: [Empty(date: day(2026, 1, 9), km: 1350), Empty(date: day(2026, 1, 8), km: 1300)]).petrolKm == 100)
+        // nothing to leave out: no km, km outside the two fill-ups, before the first fill-up, after the last one
+        for e in [Empty(date: day(2026, 1, 9), km: nil), Empty(date: day(2026, 1, 9), km: 1401), Empty(date: day(2026, 1, 9), km: 999),
+                  Empty(date: day(2025, 12, 30), km: 1000), Empty(date: day(2026, 1, 25), km: 2300)] {
+            precondition(FuelStats(fills, empties: [e]).petrolKm == 0)
+        }
+        // a fill-up's km typed wrong don't turn into petrol km; no gas km at all gives no figure
+        precondition(FuelStats([Fill(date: day(2026, 1, 1), km: 1000, litres: 60, amd: 1),
+                                Fill(date: day(2026, 1, 5), km: 14000, litres: 50, amd: 1),
+                                Fill(date: day(2026, 1, 9), km: 1800, litres: 50, amd: 1)],
+                               empties: [Empty(date: day(2026, 1, 4), km: 1390)]).petrolKm == 0)
+        let noGas = FuelStats(fills, empties: [Empty(date: day(2026, 1, 2), km: 1000), Empty(date: day(2026, 1, 11), km: 1400)])
+        precondition(noGas.gasKm == nil && noGas.litresPer100km == nil && noGas.amdPerKm == nil)
+
         // a free fill-up (no litres logged) has no price
         precondition(FuelStats([Fill(date: day(2026, 1, 1), km: 1, litres: 0, amd: 0)]).averagePrice == nil)
 
@@ -82,6 +103,8 @@ struct CarLogTest {
 
         // monthly chart: the last two months, oldest first, series in name order, nothing from the future
         let future = costs + [Cost(date: day(2026, 2, 20), amd: 999, series: "parts")]
+        // the cost of everything is over all the km, on petrol too
+        precondition(near(CostStats(fuel: ran, firstFill: day(2026, 1, 1), costs: costs, now: day(2026, 2, 1), calendar: utc).amdPerKm, 30))
         let m = CostStats.monthly(future, months: 2, now: day(2026, 2, 1), calendar: utc)
         precondition(m == [CostStats.MonthTotal(month: day(2026, 1, 1, hour: 0), series: CostStats.gas, amd: 37750),
                            CostStats.MonthTotal(month: day(2026, 1, 1, hour: 0), series: "parts", amd: 4250)])
@@ -137,6 +160,10 @@ struct CarLogTest {
             Row(date: day(2026, 1, 1, hour: 18), type: "fill-up", km: 1000.4, litres: 60, amd: 12000, category: "LPG",
                 station: "Flash, Yerevan", latitude: 40.1811, longitude: 44.5136, note: ""),
         ]
+        let emptyRow = Row(date: day(2026, 1, 9, hour: 8), type: "empty", km: 1300, litres: nil, amd: nil, category: "LPG",
+                           station: "", latitude: nil, longitude: nil, note: "")
+        precondition(CarLogCSV.make([emptyRow], timeZone: TimeZone(identifier: "UTC")!)
+            .hasSuffix("2026-01-09 08:00,empty,1300,,,,LPG,,,,\r\n"))
         let text = CarLogCSV.make(rows, timeZone: TimeZone(identifier: "UTC")!)
         let expected = [
             "date,type,odometer_km,litres,amd,amd_per_litre,category,station,latitude,longitude,note",
@@ -187,6 +214,13 @@ struct CarLogTest {
         precondition(CarLog.currentKm(odometer: 1200, fills: fills) == 1500)
         precondition(CarLog.currentKm(odometer: 1600, fills: fills) == 1600)
         precondition(CarLog.currentKm(odometer: nil, fills: fills) == 1500)
+
+        // empty now: until a fill-up is logged after it (both newest first)
+        let early = TankEmpty(date: day(2026, 1, 5), odometerKm: 1200), late = TankEmpty(date: day(2026, 1, 15), odometerKm: nil)
+        let filled = FillUp(date: day(2026, 1, 10), odometerKm: 1300, litres: 1, totalAMD: 1)
+        precondition(CarLog.emptyNow(empties: [], fills: [filled]) == nil && CarLog.emptyNow(empties: [early], fills: [filled]) == nil)
+        precondition(CarLog.emptyNow(empties: [early], fills: []) === early)
+        precondition(CarLog.emptyNow(empties: [late, early], fills: [filled]) === late)
 
         let item = ServiceItem(name: "Oil", intervalKm: 10000, intervalMonths: 12, lastDoneKm: 95000, lastDoneDate: day(2025, 6, 1))
         precondition(item.dueKm == 105000 && item.dueDate != nil)

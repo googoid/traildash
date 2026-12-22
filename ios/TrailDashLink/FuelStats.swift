@@ -6,6 +6,9 @@ import Foundation
 /// consumption is all the litres put in after the first fill-up, over the km from the first
 /// to the last one. The first fill-up only marks the start (what it filled was burnt before
 /// the log began).
+///
+/// Once the tank is logged as empty the car runs on petrol until the next fill-up: those km
+/// are left out of the gas figures.
 struct FuelStats: Equatable {
     struct Fill {
         var date: Date
@@ -13,10 +16,17 @@ struct FuelStats: Equatable {
         var litres: Double
         var amd: Int
     }
+    /// The tank ran out of gas. `km` nil: the odometer wasn't known.
+    struct Empty {
+        var date: Date
+        var km: Double?
+    }
 
     private(set) var fillCount = 0
     /// km from the first to the last fill-up; nil with fewer than two, or if the km don't go up.
     private(set) var distanceKm: Double?
+    /// Of `distanceKm`, the km driven on petrol: from each empty tank to the fill-up after it.
+    private(set) var petrolKm = 0.0
     /// Litres and AMD of every fill-up but the first: what was burnt over `distanceKm`.
     private(set) var litresBurnt = 0.0
     private(set) var amdBurnt = 0
@@ -29,7 +39,7 @@ struct FuelStats: Equatable {
     /// typed wrong. The long-term figures only use the first and the last one's km.
     private(set) var outOfOrder = 0
 
-    init(_ fills: [Fill]) {
+    init(_ fills: [Fill], empties: [Empty] = []) {
         let s = fills.sorted { $0.date < $1.date }
         fillCount = s.count
         totalAMD = s.reduce(0) { $0 + $1.amd }
@@ -40,17 +50,29 @@ struct FuelStats: Equatable {
         distanceKm = last.km - first.km
         litresBurnt = s.dropFirst().reduce(0) { $0 + $1.litres }
         amdBurnt = s.dropFirst().reduce(0) { $0 + $1.amd }
+        petrolKm = zip(s, s.dropFirst()).reduce(0) { sum, pair in
+            let (before, after) = pair
+            // km typed wrong in the middle of the log must not reach the long-term figures
+            guard before.km >= first.km, after.km <= last.km else { return sum }
+            // logged twice on one tank: it ran out the first time
+            let ranOut = empties.filter { $0.date > before.date && $0.date <= after.date }
+                .compactMap(\.km).filter { $0 >= before.km && $0 <= after.km }.min()
+            return sum + (ranOut.map { after.km - $0 } ?? 0)
+        }
     }
 
-    var litresPer100km: Double? { distanceKm.map { litresBurnt / $0 * 100 } }
-    var amdPerKm: Double? { distanceKm.map { Double(amdBurnt) / $0 } }
+    /// The km driven on gas; nil without a distance, or if none of it was on gas.
+    var gasKm: Double? { distanceKm.map { $0 - petrolKm }.flatMap { $0 > 0 ? $0 : nil } }
+    var litresPer100km: Double? { gasKm.map { litresBurnt / $0 * 100 } }
+    var amdPerKm: Double? { gasKm.map { Double(amdBurnt) / $0 } }
     /// Average price paid per litre, over all fill-ups.
     var averagePrice: Double? { totalLitres > 0 ? Double(totalAMD) / totalLitres : nil }
 }
 
 extension FuelStats {
-    init(_ fills: [FillUp]) {
-        self.init(fills.map { Fill(date: $0.date, km: $0.odometerKm, litres: $0.litres, amd: $0.totalAMD) })
+    init(_ fills: [FillUp], empties: [TankEmpty]) {
+        self.init(fills.map { Fill(date: $0.date, km: $0.odometerKm, litres: $0.litres, amd: $0.totalAMD) },
+                  empties: empties.map { Empty(date: $0.date, km: $0.odometerKm) })
     }
 }
 

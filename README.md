@@ -223,12 +223,17 @@ station: the name given to an earlier fill-up within 150 m, else the nearest gas
 knows within 300 m (the menu next to the name lists the others); type it once where Maps knows
 none, and the next fill-up there gets it.
 
+**LPG Empty** logs that the gas ran out: one tap saves the time and TrailDash's odometer. The tab then
+shows since when, with **Undo** (tap the line to correct the time or the km), until the next fill-up.
+The km from there to that fill-up were driven on petrol, so the L/100 km and the gas cost per km leave
+them out.
+
 **Cost** logs anything else (service, LPG system, repair, parts, insurance, wash, other) with an
 optional km. **All Costs** shows this year's total, the running cost per km (gas burnt plus every
 other cost since the first fill-up, over the km logged) and a six-month chart by category. **Recent**
-lists the last three entries; *See All* opens the **History**: fill-ups and costs in one timeline,
+lists the last three entries; *See All* opens the **History**: fill-ups, empty tanks and costs in one timeline,
 month by month with each month's total, filtered to all, fill-ups or costs. Its share button exports
-the whole log as one CSV (fill-ups and costs in the same columns: date, type, km, litres, AMD, AMD/L,
+the whole log as one CSV (fill-ups, empty tanks and costs in the same columns: date, type, km, litres, AMD, AMD/L,
 category, station, coordinates, note), for Numbers or Google Sheets.
 
 The **Service** tab holds the reminders: they repeat every so many km and/or months, whichever comes
