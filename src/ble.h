@@ -54,6 +54,11 @@ enum : uint8_t { CMD_NONE = 0, CMD_SET_LEVEL = 1, CMD_RESET_PEAKS = 2, CMD_RESET
 #define OTA_CHAR_UUID      "6DB4507A-0251-46F6-A1DD-95A788BD1851"
 #define OTA_DATA_CHAR_UUID "76ECE8B6-E73F-4D05-9022-9FC0A1B38323"
 
+// SD card files (same service), see files.h: control (write, write without response, read,
+// notify) and data (write without response, notify). Only for a phone that proved the pairing key.
+#define FILES_CHAR_UUID      "DD73CC49-4972-493A-9929-2C9DE727D10F"
+#define FILES_DATA_CHAR_UUID "8099FA5D-253B-4C25-8E60-F8424A58437C"
+
 // Odometer (same service): read or notify, "odo=<km>\n" as in the settings. Notified to a
 // subscribed, authorized phone when the value moved (odo_notify.h), so the app has the km of
 // the end of the drive without asking.
@@ -97,4 +102,7 @@ bool takeOdo(double& km);
 void odoTick(uint32_t now);
 // Firmware update: notify the phone of the status (ota::status) after it changed.
 void otaNotify(bool resend = false);
+// SD card files (files.h): run the request under way. SD task only; true while one is
+// (call again in a few ms).
+bool filesPoll(uint32_t now);
 }

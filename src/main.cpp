@@ -650,8 +650,9 @@ static void storageTask(void*) {
   pairing::Store link;        // BLE pairing waiting for the card
   bool linkPending = false;
   uint32_t linkAttempt = 0;
+  bool filesBusy = false;   // the phone app is moving files: come back sooner
   for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(filesBusy ? 5 : 100));
     uint32_t now = millis();
     const uint32_t passStart = now;
 
@@ -697,6 +698,9 @@ static void storageTask(void*) {
       default:
         break;
     }
+
+    // SD card files for the phone (files.h): a piece of the request under way per pass
+    filesBusy = blelink::filesPoll(now);
 
     float m[9];
     if (tilt::takePendingLevel(m)) settingsSaver.queueLevel(m);

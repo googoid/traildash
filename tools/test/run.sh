@@ -40,12 +40,13 @@ check vehicle_test
 check obd_test obd_proto
 check pairing_test pairing
 extra='-DTRAILDASH_SD_MOUNT="."' check ota_test settings storage ota
+extra='-DTRAILDASH_SD_MOUNT="."' check files_test files
 # what a frame shows and the drive log's rows, from the vehicle state
 check ui_state_test ui_state drive_log obd_proto trip
 # the link's UUIDs and numbers: the firmware's headers against the app's Swift sources
 check protocol_test settings
 # random input for everything that parses bytes from outside (see fuzz_test.cpp)
-check fuzz_test settings pairing obd_proto ota remote air
+extra='-DTRAILDASH_SD_MOUNT="."' check fuzz_test settings pairing obd_proto ota files remote air
 
 # The replay tools (tools/replay), built like the tests into a directory of their own: the
 # ones a developer built with tools/replay/build.sh stay as they are.

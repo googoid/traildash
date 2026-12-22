@@ -10,6 +10,7 @@
 //  /incl/probe.txt           raw Toyota mode-21 replies while probing (config.txt: obd_probe)
 //  /incl/ecoflow.txt         EcoFlow Delta 2 diagnostics (advertisement, services, first frames)
 //  /incl/update.bin|txt      firmware update waiting to be installed at the next start-up (ota.h)
+//  /.tdupload.tmp            a file coming in from the phone app, until all of it is there (files.h)
 //
 // Unlike the internal flash, the SD card can be written while the display runs.
 // Records are written alternately to two files with a sequence number and a
@@ -60,6 +61,11 @@ bool logOpen(uint32_t& no, const char* header);
 bool logWrite(const char* line);   // buffered
 bool logSync();                    // push buffered rows to the card (call every few seconds)
 bool logClose();
+
+// The drive log is being written to this file (full path, e.g. "/sdcard/incl/logs/00012.csv").
+bool inUse(const char* path);
+// Room left on the card (0 without one).
+uint64_t freeBytes();
 
 // Rewrite config.txt from cfg (settings changed in the phone app).
 bool saveConfig();

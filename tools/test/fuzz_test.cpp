@@ -1,5 +1,5 @@
 // Random input for everything that takes bytes from outside: the phone's settings and pairing
-// writes, the firmware update, the sensors' packets, the car's CAN frames and the ELM
+// writes, the firmware update, the SD card file requests, the sensors' packets, the car's CAN frames and the ELM
 // adapter's text, the EcoFlow frames, and what is read back from the SD card. Nothing may read
 // or write out of bounds (the sanitizers of tools/test/run.sh stop the run), and what each
 // parser promises has to hold for any input.
@@ -12,16 +12,20 @@
 // With a compiler that has libFuzzer (not Apple's), the same targets run under it:
 //   clang++ -std=c++17 -g -fsanitize=fuzzer,address,undefined -DTRAILDASH_LIBFUZZER \
 //     -Itools/test/host -Isrc -Ishared src/settings.cpp src/pairing.cpp src/obd_proto.cpp \
-//     src/ota.cpp src/remote.cpp src/air.cpp tools/test/fuzz_test.cpp -o fuzz && ./fuzz
+//     src/ota.cpp src/files.cpp src/remote.cpp src/air.cpp tools/test/fuzz_test.cpp -o fuzz && ./fuzz
+// (add -DTRAILDASH_SD_MOUNT='"."' and run it in an empty folder: the file requests use the folder)
 // (its first input byte picks the target).
 #include <Arduino.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
+#include <unistd.h>
 #include "air.h"
 #include "ecoflow_proto.h"
+#include "files.h"
 #include "obd_proto.h"
 #include "ota.h"
 #include "pairing.h"
@@ -406,6 +410,74 @@ struct Target {
   void (*run)(const uint8_t*, size_t);
   std::vector<Bytes> examples;
 };
+// The SD card files over BLE: a script like the update's. The card is the folder the test
+// runs in (main moves to an empty one).
+struct FuzzLink : files::Link {
+  size_t room = 200;
+  uint32_t sizeSeen = 0;
+  size_t packet(uint16_t) override { return room; }
+  bool send(uint16_t, const uint8_t* p, size_t n) override {
+    CHECK(n > files::DATA_HDR && n <= room && n <= files::MAX_PACKET);
+    const uint32_t off = (uint32_t)p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+    CHECK(off + (n - files::DATA_HDR) <= sizeSeen);
+    return room % 3 != 0;
+  }
+  bool inUse(const char*) override { return false; }
+  uint64_t freeBytes() override { return 1u << 20; }
+};
+
+static void filesScript(const uint8_t* d, size_t n) {
+  static FuzzLink link;
+  uint32_t now = 1000;
+  for (size_t i = 0; i + 2 <= n;) {
+    const uint8_t op = d[i];
+    size_t len = d[i + 1];
+    i += 2;
+    if (len > n - i) len = n - i;
+    const Exact p(d + i, len);
+    i += len;
+    uint8_t s[files::STATUS_LEN];
+    files::status(s);
+    link.sizeSeen = (uint32_t)s[8] | s[9] << 8 | s[10] << 16 | (uint32_t)s[11] << 24;
+    switch (op % 6) {
+      case 0: files::control(1, true, true, p.p, len, now); break;
+      case 1: files::data(1, p.p, len, now); break;
+      case 2:
+        link.room = op & 0x80 ? (size_t)(op & 0x7F) * 5 : 200;
+        files::poll(now, link);
+        files::status(s);
+        if (s[1] == files::DONE) accepted++;
+        break;
+      case 3: files::onDisconnect(op & 0x40 ? 1 : 2); break;
+      case 4: files::control(2, op & 0x40, op & 0x80, p.p, len, now); break;   // another phone, maybe unpaired
+      default: now += (uint32_t)len * 200; break;
+    }
+    files::status(s);
+    CHECK(s[0] == files::VERSION && s[1] <= files::FAILED && s[2] <= files::ERR_LINK);
+    const uint32_t off = (uint32_t)s[4] | s[5] << 8 | s[6] << 16 | (uint32_t)s[7] << 24;
+    const uint32_t size = (uint32_t)s[8] | s[9] << 8 | s[10] << 16 | (uint32_t)s[11] << 24;
+    if (s[1] == files::SENDING || s[1] == files::RECEIVING) CHECK(off <= size);
+  }
+  // leave nothing under way for the next input
+  const uint8_t abort = files::OP_ABORT;
+  files::control(1, true, true, &abort, 1, now);
+  files::onDisconnect(1);
+  files::onDisconnect(2);
+  files::poll(now, link);
+}
+
+static Bytes filesExample() {
+  // make a folder, upload 3 bytes into it, list it, read the file back
+  Bytes b = {0, 4, files::OP_MKDIR, 'd', 'i', 'r', 2, 0};
+  const Bytes write = {files::OP_WRITE, 3, 0, 0, 0, 'd', 'i', 'r', '/', 'f'};
+  b.push_back(0); b.push_back((uint8_t)write.size()); b.insert(b.end(), write.begin(), write.end());
+  const Bytes more = {2, 0, 1, 7, 0, 0, 0, 0, 'a', 'b', 'c', 2, 0, 2, 0,
+                      0, 4, files::OP_LIST, 'd', 'i', 'r', 2, 0, 2, 0,
+                      0, 10, files::OP_READ, 0, 0, 0, 0, 'd', 'i', 'r', '/', 'f', 2, 0, 2, 0};
+  b.insert(b.end(), more.begin(), more.end());
+  return b;
+}
+
 
 static std::vector<Target> targets() {
   return {
@@ -434,6 +506,7 @@ static std::vector<Target> targets() {
     {"ecoflow", ecoflowFrames, {
       ecoflowExample(), ecoflowEncExample(), hex("b5b5 0052333331 5a45423458453130303031 50 0000000038")}},
     {"ota", otaScript, {otaExample(), Bytes{0, 5, ota::OP_BEGIN, 0xFF, 0xFF, 0xFF, 0x7F}, Bytes{3, 0, 4, 1, ota::OP_ABORT}}},
+    {"files", filesScript, {filesExample(), Bytes{0, 1, files::OP_LIST, 2, 0, 2, 0}}},
     {"sensor-packets", sensorPackets, {
       hex("01020a00a00f 000001000020 010002000300 000001000020 010002000300"), hex("020200008813 0d06 0d06"),
       str("zero=left"), str("gauge=right:30.5"), str("reset=left")}},
@@ -502,6 +575,10 @@ int main(int argc, char** argv) {
 #ifdef TRAILDASH_ASAN
   __sanitizer_set_death_callback(printInput);
 #endif
+  // the file requests' card: a folder of our own (built with TRAILDASH_SD_MOUNT ".")
+  char card[] = "/tmp/traildash-fuzz-XXXXXX";
+  if (!mkdtemp(card) || chdir(card) != 0) { perror("fuzz_test: scratch folder"); return 1; }
+  struct Cleanup { const char* dir; ~Cleanup() { std::error_code e; std::filesystem::remove_all(dir, e); } } cleanup{card};
   const std::vector<Target> all = targets();
   if (argc >= 2) {   // one input again: fuzz_test <target> <hex>
     for (const Target& t : all) {

@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -204,6 +205,11 @@ bool StateSaver::poll(uint32_t now, PersistState& saved, PersistState (*snapshot
 
 // ------------------------------------------------------------------ drive log
 static FILE* logF = nullptr;
+static char logPath[48];
+
+bool inUse(const char* path) { return logF && strcasecmp(path, logPath) == 0; }   // FAT ignores case
+
+uint64_t freeBytes() { return ok ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : 0; }
 
 bool logOpen(uint32_t& no, const char* header) {
   if (!ok || logF) return false;
@@ -225,6 +231,7 @@ bool logOpen(uint32_t& no, const char* header) {
       return checked(false);
     }
     logF = f;
+    snprintf(logPath, sizeof logPath, "%s", path);
     no = candidate;
     Serial.printf("[sd] drive log %s\n", path);
     return true;

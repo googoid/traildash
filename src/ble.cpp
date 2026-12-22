@@ -1,6 +1,7 @@
 #include "ble.h"
 #include "air.h"
 #include "config.h"
+#include "files.h"
 #include "obd.h"
 #include "odo_notify.h"
 #include "ota.h"
@@ -14,6 +15,11 @@
 #include <NimBLEDevice.h>
 #include <esp_heap_caps.h>
 #include <esp_random.h>
+#ifdef USING_NIMBLE_ARDUINO_HEADERS   // os_msys_num_free, as NimBLEStream includes it
+#include "nimble/porting/nimble/include/os/os_mbuf.h"
+#else
+#include "os/os_mbuf.h"
+#endif
 
 // the remote IMU finds TrailDash by the advertised NAV service
 static constexpr bool streq(const char* a, const char* b) { return *a == *b && (!*a || streq(a + 1, b + 1)); }
@@ -67,6 +73,7 @@ class ServerCb : public NimBLEServerCallbacks {
     remote::onDisconnect(info.getConnHandle());
     air::onDisconnect(info.getConnHandle());
     ota::onDisconnect(info.getConnHandle());
+    files::onDisconnect(info.getConnHandle());
     pairing::onDisconnect(info.getConnHandle());
     if (odoConn == info.getConnHandle()) odoConn = NO_CONN;
     nConnected = s->getConnectedCount();
@@ -298,6 +305,77 @@ class OtaDataCb : public NimBLECharacteristicCallbacks {
   }
 };
 
+// SD card files (files.h). The requests and upload data come in here; the card work and the
+// download notifications are the SD task's (filesPoll).
+static NimBLECharacteristic* filesChar = nullptr;
+static NimBLECharacteristic* filesDataChar = nullptr;
+
+static void filesNotify(bool resend = false) {
+  const uint16_t conn = files::owner();
+  if (!filesChar || conn == NO_CONN) return;
+  uint8_t s[files::STATUS_LEN];
+  filesChar->notify(s, files::status(s, resend), conn);
+}
+
+// The shortest interval iOS takes while files move, the usual one otherwise. SD task only.
+static void filesInterval(uint16_t fast) {
+  static uint16_t fastConn = NO_CONN;
+  if (fast == fastConn) return;
+  NimBLEServer* srv = NimBLEDevice::getServer();
+  if (fastConn != NO_CONN) srv->updateConnParams(fastConn, 24, 40, 0, 400);   // (refused if it's gone)
+  if (fast != NO_CONN) srv->updateConnParams(fast, 12, 12, 0, 400);
+  fastConn = fast;
+}
+
+class FilesCb : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    uint8_t s[files::STATUS_LEN];
+    c->setValue(s, files::status(s));
+  }
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    const uint16_t h = info.getConnHandle();
+    if (!pairing::phoneAllowed(h)) return;
+    // an open (unpaired) device takes settings from anyone nearby, but not its card
+    uint8_t ps[pairing::STATUS_LEN];
+    pairing::status(h, millis(), ps);
+    const uint8_t proved = pairing::FLAG_PAIRED | pairing::FLAG_AUTHORIZED;
+    NimBLEAttValue v = c->getValue();
+    if (files::control(h, (ps[1] & proved) == proved, storage::mounted(), v.data(), v.size(), millis())) filesNotify();
+  }
+};
+
+class FilesDataCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    NimBLEAttValue v = c->getValue();
+    const files::Reply r = files::data(info.getConnHandle(), v.data(), v.size(), millis());
+    if (r != files::QUIET) filesNotify(r == files::RESEND);
+  }
+};
+
+// What files::poll needs from here, in the SD task.
+struct FilesLink : files::Link {
+  size_t packet(uint16_t conn) override {
+    const uint16_t mtu = NimBLEDevice::getServer()->getPeerMTU(conn);
+    return mtu > 3 ? mtu - 3 : 0;
+  }
+  bool send(uint16_t conn, const uint8_t* p, size_t n) override {
+    // leave the host's buffers to the others (sensors, the OBD adapter): a download only takes
+    // what is spare, and waits for the rest
+    if (!filesDataChar || os_msys_num_free() < 6) return false;
+    return filesDataChar->notify(p, n, conn);
+  }
+  bool inUse(const char* path) override { return storage::inUse(path); }
+  uint64_t freeBytes() override { return storage::freeBytes(); }
+};
+
+bool filesPoll(uint32_t now) {
+  static FilesLink link;
+  if (files::poll(now, link)) filesNotify();
+  const bool busy = files::busy();
+  filesInterval(busy ? files::owner() : NO_CONN);
+  return busy;
+}
+
 // Remote IMU (shared/imu_link.h): batches of raw samples, ~25 writes/s.
 class ImuCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
@@ -349,6 +427,14 @@ bool begin() {
                                       1 + 4 + ota::SHA_LEN);
   otaChar->setCallbacks(new OtaCb());
   svc->createCharacteristic(OTA_DATA_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR)->setCallbacks(new OtaDataCb());
+
+  filesChar = svc->createCharacteristic(
+      FILES_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY,
+      1 + 4 + files::MAX_PATH);
+  filesChar->setCallbacks(new FilesCb());
+  filesDataChar = svc->createCharacteristic(FILES_DATA_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY,
+                                            files::MAX_PACKET);
+  filesDataChar->setCallbacks(new FilesDataCb());
 
   NimBLEService* imuSvc = srv->createService(IMU_SERVICE_UUID);
   NimBLECharacteristic* imuCh = imuSvc->createCharacteristic(
