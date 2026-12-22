@@ -207,7 +207,11 @@ bool StateSaver::poll(uint32_t now, PersistState& saved, PersistState (*snapshot
 static FILE* logF = nullptr;
 static char logPath[48];
 
-bool inUse(const char* path) { return logF && strcasecmp(path, logPath) == 0; }   // FAT ignores case
+bool inUse(const char* path) {   // FAT ignores case
+  if (!logF) return false;
+  const size_t n = strlen(path);
+  return strncasecmp(path, logPath, n) == 0 && (logPath[n] == 0 || logPath[n] == '/');
+}
 
 uint64_t freeBytes() { return ok ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : 0; }
 

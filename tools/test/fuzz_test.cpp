@@ -467,13 +467,14 @@ static void filesScript(const uint8_t* d, size_t n) {
 }
 
 static Bytes filesExample() {
-  // make a folder, upload 3 bytes into it, list it, read the file back
+  // make a folder, upload 3 bytes into it, list it, read the file back, delete the folder
   Bytes b = {0, 4, files::OP_MKDIR, 'd', 'i', 'r', 2, 0};
   const Bytes write = {files::OP_WRITE, 3, 0, 0, 0, 'd', 'i', 'r', '/', 'f'};
   b.push_back(0); b.push_back((uint8_t)write.size()); b.insert(b.end(), write.begin(), write.end());
   const Bytes more = {2, 0, 1, 7, 0, 0, 0, 0, 'a', 'b', 'c', 2, 0, 2, 0,
                       0, 4, files::OP_LIST, 'd', 'i', 'r', 2, 0, 2, 0,
-                      0, 10, files::OP_READ, 0, 0, 0, 0, 'd', 'i', 'r', '/', 'f', 2, 0, 2, 0};
+                      0, 10, files::OP_READ, 0, 0, 0, 0, 'd', 'i', 'r', '/', 'f', 2, 0, 2, 0,
+                      0, 4, files::OP_DELETE_ALL, 'd', 'i', 'r', 2, 0, 2, 0};
   b.insert(b.end(), more.begin(), more.end());
   return b;
 }

@@ -62,7 +62,8 @@ bool logWrite(const char* line);   // buffered
 bool logSync();                    // push buffered rows to the card (call every few seconds)
 bool logClose();
 
-// The drive log is being written to this file (full path, e.g. "/sdcard/incl/logs/00012.csv").
+// The drive log is being written to this file, or to one in this folder (full path, e.g.
+// "/sdcard/incl/logs/00012.csv" or "/sdcard/incl").
 bool inUse(const char* path);
 // Room left on the card (0 without one).
 uint64_t freeBytes();

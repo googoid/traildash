@@ -34,7 +34,10 @@ struct FakeLink : Link {
     expect = off + (uint32_t)(n - DATA_HDR);
     return true;
   }
-  bool inUse(const char* path) override { return !open.empty() && open == path; }
+  bool inUse(const char* path) override {   // the file, or a folder it is in
+    const size_t n = strlen(path);
+    return !open.empty() && open.compare(0, n, path) == 0 && (open.size() == n || open[n] == '/');
+  }
   uint64_t freeBytes() override { return free; }
   void reset(uint32_t from = 0) { got.clear(); expect = from; gap = false; room = 1 << 30; }
 };
@@ -266,12 +269,64 @@ int main() {
   assert(ask(req(OP_MKDIR, "incl/maps")) && run(link).state == DONE && fs::is_directory("incl/maps"));
   assert(ask(req(OP_MKDIR, "incl/maps")) && run(link).error == ERR_EXISTS);
   assert(ask(req(OP_MKDIR, "x/y")) && run(link).error == ERR_NOT_FOUND);
-  assert(ask(req(OP_DELETE, "incl/logs")) && run(link).error == ERR_NOT_EMPTY);
+  assert(ask(req(OP_DELETE, "incl/logs")) && run(link).error == ERR_IN_USE);   // the drive log's folder
   assert(ask(req(OP_DELETE, "incl/logs/00001.csv")) && run(link).error == ERR_IN_USE);
   link.open.clear();
+  assert(ask(req(OP_DELETE, "incl/logs")) && run(link).error == ERR_NOT_EMPTY);
   assert(ask(req(OP_DELETE, "incl/logs/00001.csv")) && run(link).state == DONE && !fs::exists("incl/logs/00001.csv"));
   assert(ask(req(OP_DELETE, "incl/logs")) && run(link).state == DONE && !fs::exists("incl/logs"));
   assert(ask(req(OP_DELETE, "incl/logs")) && run(link).error == ERR_NOT_FOUND);
+
+  // a folder with everything in it, a piece at a time
+  auto tree = [] {
+    fs::create_directories("tree/a/b/c");
+    fs::create_directories("tree/empty");
+    for (int i = 0; i < 30; i++) write("tree/a/f" + std::to_string(i) + ".csv", bytes(100, i));
+    write("tree/a/b/c/deep.txt", bytes(10, 1));
+    write("tree/top.txt", bytes(10, 2));
+  };
+  const uint32_t treeItems = 32 + 5;   // files, then tree a b c empty
+  tree();
+  link.open = "./tree/a/b/c/deep.txt";   // the drive log: nothing goes
+  assert(ask(req(OP_DELETE_ALL, "tree")) && run(link).error == ERR_IN_USE && fs::exists("tree/top.txt"));
+  assert(ask(req(OP_DELETE_ALL, "tree/a/b")) && run(link).error == ERR_IN_USE && fs::exists("tree/a/b/c/deep.txt"));
+  assert(ask(req(OP_DELETE, "tree/a/b/c")) && run(link).error == ERR_IN_USE);
+  link.open = "./tree/a/b/c/deep.tx";   // only a name that starts the same
+  assert(ask(req(OP_DELETE_ALL, "tree/a/b/c/deep.txt")) && run(link).state == DONE && !fs::exists("tree/a/b/c/deep.txt"));
+  write("tree/a/b/c/deep.txt", bytes(10, 1));
+  link.open.clear();
+  assert(ask(req(OP_DELETE_ALL, "tree"), 1, true, true, 0));
+  poll(0, link);   // started
+  assert(stat().state == WORKING && stat().offset == 0);
+  poll(0, link);   // the first few
+  assert(stat().state == WORKING && stat().offset > 0 && stat().offset < treeItems && busy());
+  assert(!poll(DELETE_NOTE_MS - 1, link) && poll(DELETE_NOTE_MS, link));   // now and then: how far
+  assert(!fs::exists("tree/top.txt") || fs::exists("tree/a"));
+  s = run(link, DELETE_NOTE_MS);
+  assert(s.state == DONE && s.offset == treeItems && !fs::exists("tree"));
+  // called off halfway: what went stays gone, the rest is there; again and it's all gone
+  tree();
+  assert(ask(req(OP_DELETE_ALL, "tree")));
+  poll(0, link);
+  poll(0, link);
+  assert(stat().state == WORKING && ask({OP_ABORT}));
+  poll(0, link);
+  assert(!busy() && fs::exists("tree"));
+  assert(ask(req(OP_DELETE_ALL, "tree")) && run(link).state == DONE && !fs::exists("tree"));
+  // the drive log starts in it meanwhile
+  tree();
+  assert(ask(req(OP_DELETE_ALL, "tree")));
+  poll(0, link);
+  write("tree/a/b/log.csv", {});
+  link.open = "./tree/a/b/log.csv";
+  assert(run(link).error == ERR_IN_USE && fs::exists("tree/a/b/log.csv"));
+  link.open.clear();
+  assert(ask(req(OP_DELETE_ALL, "tree")) && run(link).state == DONE && !fs::exists("tree"));
+  // a file, nothing, the root
+  write("one.txt", bytes(10, 3));
+  assert(ask(req(OP_DELETE_ALL, "one.txt")) && run(link).state == DONE && !fs::exists("one.txt"));
+  assert(ask(req(OP_DELETE_ALL, "one.txt")) && run(link).error == ERR_NOT_FOUND);
+  assert(ask(req(OP_DELETE_ALL, "")) && stat().error == ERR_REQUEST);
 
   // a listing too long for the buffer is cut, and says so
   fs::create_directory("many");

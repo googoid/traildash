@@ -22,6 +22,8 @@ static constexpr uint16_t NO_CONN = 0xFFFF;
 static constexpr char TEMP_NAME[] = ".tdupload.tmp";   // in the root: an upload until all of it is there
 static constexpr uint32_t CHUNK = 16384;                // card read or write per step
 static constexpr int PACKETS_PER_POLL = 48;
+static constexpr int DELETES_PER_POLL = 8;              // files or folders removed per step
+static_assert(MAX_DEPTH_PATH <= BUF_LEN, "OP_DELETE_ALL keeps its path in buf");
 
 // ---- shared by the BLE host task and the SD task (mutex)
 static std::mutex mutex;
@@ -47,6 +49,10 @@ static bool fromBuf = false;      // the download is a listing in buf, not `file
 static bool uploading = false;    // `file` is the temporary file of an upload
 static uint32_t have = 0, haveAt = 0;   // download: buf holds bytes haveAt .. haveAt + have
 static uint32_t lastAck = 0;      // upload: offset last notified
+static DIR* walkDir = nullptr;    // OP_DELETE_ALL: the folder it is emptying (the path is in buf)
+static size_t walkRoot = 0, walkLen = 0;   // the length of the folder to delete, of the one in walkDir
+static bool walkRemoved = false;  // something in the open folder was removed since it was opened
+static uint32_t lastNote = 0;     // OP_DELETE_ALL: when the status last said how far it got
 static char full[sizeof TRAILDASH_SD_MOUNT + 1 + MAX_PATH + 1];
 static constexpr char tempPath[] = TRAILDASH_SD_MOUNT "/.tdupload.tmp";
 
@@ -107,7 +113,7 @@ bool control(uint16_t conn, bool paired, bool card, const uint8_t* p, size_t n, 
   flags = 0;
   size = from = pos = acked = received = 0;
   const size_t hdr = code == OP_READ || code == OP_WRITE ? 5 : 1;
-  if (code < OP_LIST || code > OP_DELETE || n < hdr) { err = ERR_REQUEST; return true; }
+  if (code < OP_LIST || code > OP_DELETE_ALL || n < hdr) { err = ERR_REQUEST; return true; }
   if (!paired) { err = ERR_NOT_PAIRED; return true; }
   if (!card) { err = ERR_NO_CARD; return true; }
   if (!validPath(p + hdr, n - hdr, code == OP_LIST)) { err = ERR_REQUEST; return true; }
@@ -201,6 +207,8 @@ static void closeFile() {
 // upload that didn't make it.
 static void drop() {
   closeFile();
+  if (walkDir) closedir(walkDir);
+  walkDir = nullptr;
   if (uploading) unlink(tempPath);
   uploading = false;
   fromBuf = false;
@@ -391,16 +399,84 @@ static bool start(const Snapshot& s, uint32_t now, Link& link) {
       if (Error e = parentOk(s.path)) return finish(s.job, e);
       return finish(s.job, mkdir(full, 0777) == 0 ? ERR_NONE : errnoError(errno));
     case OP_DELETE:
+    case OP_DELETE_ALL:
       if (!exists) return finish(s.job, errnoError(statErr));
       if (link.inUse(full)) return finish(s.job, ERR_IN_USE);
-      if (S_ISDIR(info.st_mode)) {
-        if (!folderEmpty(full)) return finish(s.job, ERR_NOT_EMPTY);
-        return finish(s.job, rmdir(full) == 0 ? ERR_NONE : ERR_CARD);
+      if (!S_ISDIR(info.st_mode)) return finish(s.job, unlink(full) == 0 ? ERR_NONE : ERR_CARD);
+      if (s.op == OP_DELETE_ALL) {   // a piece at a time: deleteSome
+        walkRoot = walkLen = strlen(full);
+        memcpy(buf, full, walkLen + 1);
+        walkRemoved = false;
+        lastNote = now;
+        return false;
       }
-      return finish(s.job, unlink(full) == 0 ? ERR_NONE : ERR_CARD);
+      if (!folderEmpty(full)) return finish(s.job, ERR_NOT_EMPTY);
+      return finish(s.job, rmdir(full) == 0 ? ERR_NONE : ERR_CARD);
     default:
       return finish(s.job, ERR_REQUEST);
   }
+}
+
+// OP_DELETE_ALL: a few more files and folders off the card, depth first. The folder's path is in
+// buf (up to MAX_DEPTH_PATH), walkLen long; walkDir reads it. True: the status changed.
+static bool deleteSome(const Snapshot& s, uint32_t now, Link& link) {
+  char* const walk = (char*)buf;
+  uint32_t removed = s.pos;
+  for (int k = 0; k < DELETES_PER_POLL; k++) {
+    if (!walkDir) {
+      walkDir = opendir(walk);
+      if (!walkDir) return finish(s.job, ERR_CARD);
+      walkRemoved = false;
+    }
+    struct dirent* ent;
+    do ent = readdir(walkDir);
+    while (ent && (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")));
+    if (!ent) {   // all of it read: the folder itself
+      closedir(walkDir);
+      walkDir = nullptr;
+      if (rmdir(walk) != 0) {
+        // Some file systems skip entries when one goes while a folder is read: once more.
+        if (walkRemoved) continue;
+        return finish(s.job, ERR_CARD);
+      }
+      removed++;
+      if (walkLen == walkRoot) {
+        commit(s.job, [&] { pos = removed; });
+        return finish(s.job, ERR_NONE);
+      }
+      while (walk[walkLen] != '/') walkLen--;   // up to the folder it was in
+      walk[walkLen] = 0;
+      continue;
+    }
+    const size_t name = strlen(ent->d_name);
+    if (walkLen + 1 + name >= MAX_DEPTH_PATH) return finish(s.job, ERR_CARD);
+    walk[walkLen] = '/';
+    memcpy(walk + walkLen + 1, ent->d_name, name + 1);
+    bool dir = ent->d_type == DT_DIR;
+    if (ent->d_type == DT_UNKNOWN) {
+      struct stat info;
+      dir = stat(walk, &info) == 0 && S_ISDIR(info.st_mode);
+    }
+    if (dir) {   // down into it
+      closedir(walkDir);
+      walkDir = nullptr;
+      walkLen += 1 + name;
+      continue;
+    }
+    if (link.inUse(walk)) return finish(s.job, ERR_IN_USE);
+    if (unlink(walk) != 0) return finish(s.job, ERR_CARD);
+    walk[walkLen] = 0;
+    walkRemoved = true;
+    removed++;
+  }
+  const bool note = (uint32_t)(now - lastNote) >= DELETE_NOTE_MS;
+  if (note) lastNote = now;
+  bool changed = false;
+  commit(s.job, [&] {
+    pos = removed;
+    changed = note;
+  });
+  return changed;
 }
 
 // Download or listing: notifications up to the phone's window. True: the status changed.
@@ -498,6 +574,7 @@ bool poll(uint32_t now, Link& link) {
     current = 0;
   }
   if (s.st == WORKING && current != s.job) changed |= start(s, now, link);
+  else if (current == s.job && s.st == WORKING && s.op == OP_DELETE_ALL) changed |= deleteSome(s, now, link);
   else if (current == s.job && s.st == SENDING) changed |= sendSome(s, link);
   else if (current == s.job && s.st == RECEIVING) changed |= writeSome(s, link);
   if (buf) {   // not needed until the next request

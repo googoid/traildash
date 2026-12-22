@@ -1,5 +1,5 @@
 // The SD card's files for the phone app (ios/TrailDashLink/FileBrowser.swift), over BLE: list a
-// folder, download a file, upload one, make a folder, delete a file or an empty folder.
+// folder, download a file, upload one, make a folder, delete a file or a folder (with what's in it).
 //
 // One request at a time, from the paired phone only (it proved the pairing key, like a firmware
 // update). The BLE host task takes the requests and the upload data; the card is read and written
@@ -15,6 +15,11 @@
 //                                                  the card (until then it is a temporary file)
 //              OP_MKDIR  + path
 //              OP_DELETE + path                    a file or an empty folder
+//              OP_DELETE_ALL + path                a file, or a folder with everything in it. Runs
+//                                                  a piece per pass, in state WORKING with offset =
+//                                                  files and folders removed so far (notified about
+//                                                  every DELETE_NOTE_MS). Stopped or failed halfway,
+//                                                  what was removed stays removed.
 //              OP_ACK    + u32 offset              download: the phone has every byte before offset
 //                                                  (also written without response)
 //              OP_ABORT                            stop the request, forget a failure
@@ -29,7 +34,8 @@
 //            write without response: u32 offset + bytes of an upload. Only the packet that starts
 //            where the last one ended is taken; the phone stays within WINDOW of the status offset.
 //
-// The file the drive log is being written to can be read, but not replaced or deleted.
+// The file the drive log is being written to can be read, but not replaced or deleted (nor the
+// folders it is in).
 //
 // This file is pure C++ (no Arduino): tools/test/files_test.cpp runs it on the PC.
 #pragma once
@@ -47,8 +53,12 @@ constexpr uint32_t BUF_LEN = 64 * 1024;     // PSRAM: the upload ring (> WINDOW)
 constexpr uint32_t ACK_BYTES = 4096;
 constexpr uint32_t STALL_MS = 20000;        // nothing from the phone for this long: given up
 constexpr uint32_t RESEND_MS = 300;         // at most one FLAG_RESEND per this
+constexpr uint32_t DELETE_NOTE_MS = 1000;   // OP_DELETE_ALL: how often it says how far it got
+constexpr size_t MAX_DEPTH_PATH = 1024;     // OP_DELETE_ALL: longest path it goes down to
 
-enum : uint8_t { OP_LIST = 1, OP_READ = 2, OP_WRITE = 3, OP_MKDIR = 4, OP_DELETE = 5, OP_ACK = 6, OP_ABORT = 7 };
+enum : uint8_t {
+  OP_LIST = 1, OP_READ = 2, OP_WRITE = 3, OP_MKDIR = 4, OP_DELETE = 5, OP_ACK = 6, OP_ABORT = 7, OP_DELETE_ALL = 8
+};
 enum : uint8_t { FLAG_RESEND = 1, FLAG_TRUNCATED = 2 };   // truncated: the listing didn't fit BUF_LEN
 enum State : uint8_t {
   IDLE = 0,
@@ -66,7 +76,7 @@ enum Error : uint8_t {
   ERR_NOT_FOUND = 4,   // no such file or folder (or an upload's folder is missing)
   ERR_IS_DIR = 5,      // a folder where a file was meant
   ERR_NOT_DIR = 6,     // a file where a folder was meant
-  ERR_IN_USE = 7,      // the device is writing that file (the drive log)
+  ERR_IN_USE = 7,      // the device is writing that file (the drive log), or one in that folder
   ERR_NOT_EMPTY = 8,   // a folder with something in it can't be deleted
   ERR_EXISTS = 9,      // the folder to make is there already
   ERR_FULL = 10,       // not enough room on the card
@@ -82,7 +92,7 @@ struct Link {
   virtual size_t packet(uint16_t conn) = 0;
   // Queue one data notification. False: no room now, try again later.
   virtual bool send(uint16_t conn, const uint8_t* p, size_t n) = 0;
-  // The device has this file open for writing (full path, as poll opens it).
+  // The device has this file open for writing, or one in this folder (full path, as poll opens it).
   virtual bool inUse(const char* path) = 0;
   virtual uint64_t freeBytes() = 0;
   virtual ~Link() = default;
