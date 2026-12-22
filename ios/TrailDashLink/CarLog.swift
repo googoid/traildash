@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-// The car log: LPG fill-ups, other car costs and service reminders. Stored with SwiftData and
+// The car log: LPG fill-ups, when the tank ran empty, other car costs and service reminders. Stored with SwiftData and
 // synced through the user's private iCloud database (CloudKit).
 //
 // CloudKit rules for these models: every property has a default or is optional, no unique
@@ -40,6 +40,19 @@ final class FillUp {
 
     /// AMD per litre, nil without litres.
     var pricePerLitre: Double? { litres > 0 ? Double(totalAMD) / litres : nil }
+}
+
+/// The LPG tank ran empty: logged with one tap, the car runs on petrol until the next fill-up.
+@Model
+final class TankEmpty {
+    var date: Date = Date.now
+    /// TrailDash's odometer at that moment, if it was known.
+    var odometerKm: Double?
+
+    init(date: Date = .now, odometerKm: Double?) {
+        self.date = date
+        self.odometerKm = odometerKm
+    }
 }
 
 enum ExpenseCategory: String, CaseIterable, Identifiable {
@@ -163,7 +176,7 @@ enum CarLogStorage: Equatable {
 }
 
 enum CarLog {
-    static let models: [any PersistentModel.Type] = [FillUp.self, Expense.self, ServiceItem.self]
+    static let models: [any PersistentModel.Type] = [FillUp.self, TankEmpty.self, Expense.self, ServiceItem.self]
     /// How makeContainer() opened the store (CarLogStatus adds whether iCloud has a user).
     private(set) static var storage = CarLogStorage.iCloud
 
@@ -171,6 +184,14 @@ enum CarLog {
     /// (typed in by hand). Fills are newest first.
     static func currentKm(odometer: Double?, fills: [FillUp]) -> Double? {
         [odometer, fills.first?.odometerKm].compactMap { $0 }.max()
+    }
+
+    /// The tank is empty now: the latest time it ran out, if no fill-up came after it.
+    /// Both are newest first.
+    static func emptyNow(empties: [TankEmpty], fills: [FillUp]) -> TankEmpty? {
+        guard let empty = empties.first else { return nil }
+        if let fill = fills.first, fill.date >= empty.date { return nil }
+        return empty
     }
 
     /// The store, synced with iCloud when the app has the entitlement and the user is signed in
@@ -210,6 +231,7 @@ enum CarLog {
                                   totalAMD: Int((litres * 235).rounded()), station: s.0, latitude: s.1, longitude: s.2))
             km += [260, 248, 281, 255, 239, 270, 262, 0][i]
         }
+        context.insert(TankEmpty(date: daysAgo(26), odometerKm: 248_172))   // 11 km before the fill-up after it
         context.insert(Expense(date: daysAgo(40), odometerKm: 247_350, category: .service, amountAMD: 38_000,
                                note: "Oil + filter"))
         context.insert(Expense(date: daysAgo(12), odometerKm: 248_100, category: .lpgSystem, amountAMD: 9_000,

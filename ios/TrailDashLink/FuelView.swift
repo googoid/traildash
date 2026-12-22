@@ -1,17 +1,21 @@
 import SwiftUI
 import SwiftData
 
-/// The Fuel tab: log a fill-up or a cost, the long-term LPG and running-cost figures, and the
+/// The Fuel tab: log a fill-up, a cost or that the tank ran empty, the long-term LPG and running-cost figures, and the
 /// latest entries (the whole log is in HistoryView).
 struct FuelView: View {
+    @Environment(\.modelContext) private var context
     @EnvironmentObject private var link: LinkManager
     @Query(sort: \FillUp.date, order: .reverse) private var fills: [FillUp]
+    @Query(sort: \TankEmpty.date, order: .reverse) private var empties: [TankEmpty]
     @Query(sort: \Expense.date, order: .reverse) private var expenses: [Expense]
 
     @State private var adding = false
     @State private var addingCost = false
     @State private var editing: FillUp?
+    @State private var editingEmpty: TankEmpty?
     @State private var editingCost: Expense?
+    @State private var saveFailure: SaveFailure?
 
     private static let recentCount = 3
 
@@ -50,6 +54,8 @@ struct FuelView: View {
                     }
                 }
 
+                emptySection
+
                 CarLogStorageNotice()
 
                 if fills.isEmpty {
@@ -60,14 +66,23 @@ struct FuelView: View {
                 }
                 if !fills.isEmpty || !expenses.isEmpty {
                     costsSection
+                }
+                if !fills.isEmpty || !empties.isEmpty || !expenses.isEmpty {
                     recent
                 }
             }
             .navigationTitle("Fuel")
             .sheet(isPresented: $adding) { FillUpForm(fill: nil) }
             .sheet(item: $editing) { FillUpForm(fill: $0) }
+            .sheet(item: $editingEmpty) { TankEmptyForm(empty: $0) }
             .sheet(isPresented: $addingCost) { ExpenseForm(expense: nil) }
             .sheet(item: $editingCost) { ExpenseForm(expense: $0) }
+            .alert("Couldn't Save", isPresented: Binding(get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }),
+                   presenting: saveFailure) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { f in
+                Text("\(f.message)\n\nNothing was changed.")
+            }
             #if DEBUG
             .navigationDestination(isPresented: $showHistory) { HistoryView() }
             .onAppear {
@@ -83,13 +98,66 @@ struct FuelView: View {
     @State private var showHistory = ProcessInfo.processInfo.arguments.contains("-history")
     #endif
 
-    private var stats: FuelStats { FuelStats(fills) }
+    private var stats: FuelStats { FuelStats(fills, empties: empties) }
 
     /// From the latest fill-up to TrailDash's odometer as last read.
     private var kmSinceLastFill: Double? {
         guard let last = fills.first, let odo = link.lastOdometer, odo.at > last.date else { return nil }
         let d = odo.km - last.odometerKm
         return d >= 0 ? d : nil
+    }
+
+    // MARK: Empty tank
+
+    /// One tap when the gas runs out; then when that was, until the next fill-up.
+    private var emptySection: some View {
+        Section {
+            if let empty = CarLog.emptyNow(empties: empties, fills: fills) {
+                HStack {
+                    Button {
+                        editingEmpty = empty
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("LPG empty").foregroundStyle(.orange)
+                            Text(emptyDetails(empty)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityHint("Opens it to correct the time or the km")
+                    Button("Undo") { undoEmpty(empty) }
+                }
+                .buttonStyle(.borderless)   // two buttons in one row: each takes its own taps
+            } else {
+                Button(action: logEmpty) {
+                    Label("LPG Empty", systemImage: "exclamationmark.circle")
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+            }
+        } footer: {
+            if CarLog.emptyNow(empties: empties, fills: fills) == nil {
+                Text("Tap when the gas runs out: the km on petrol until the next fill-up then don't count as gas.")
+            }
+        }
+    }
+
+    private func emptyDetails(_ empty: TankEmpty) -> String {
+        var parts = [empty.date.formatted(.dateTime.day().month(.abbreviated).hour().minute())]
+        parts.append(empty.odometerKm.map(Fmt.km) ?? "no km: tap to type them")
+        if let from = empty.odometerKm, let odo = link.lastOdometer, odo.at > empty.date, odo.km - from >= 1 {
+            parts.append("+\(Fmt.km(odo.km - from)) since")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func logEmpty() {
+        context.insert(TankEmpty(odometerKm: link.lastOdometer?.km))
+        saveFailure = context.saveOrRollback()
+    }
+
+    private func undoEmpty(_ empty: TankEmpty) {
+        context.delete(empty)
+        saveFailure = context.saveOrRollback()
     }
 
     private var thisMonth: (amd: Int, count: Int) {
@@ -126,7 +194,7 @@ struct FuelView: View {
                 Text("\(s.outOfOrder == 1 ? "One fill-up has" : "\(s.outOfOrder) fill-ups have") a lower odometer than the fill-up before: check the km and dates in the history, the figures here may be off.")
                     .foregroundStyle(.orange)
             } else if let d = s.distanceKm {
-                Text("Over \(Fmt.km(d)) and \(s.fillCount) fill-ups. The pumps don't stop at the same level every time, so only the long-term figure is reliable; the first fill-up is the starting point.")
+                Text("Over \(Fmt.km(d)) and \(s.fillCount) fill-ups. The pumps don't stop at the same level every time, so only the long-term figure is reliable; the first fill-up is the starting point.\(s.petrolKm >= 1 ? " \(Fmt.km(s.petrolKm)) on petrol after an empty tank are left out." : "")")
             }
         }
     }
@@ -180,12 +248,13 @@ struct FuelView: View {
     // MARK: Recent
 
     private var recent: some View {
-        let entries = LogEntry.merged(fills: fills, expenses: expenses)
+        let entries = LogEntry.merged(fills: fills, empties: empties, expenses: expenses)
         return Section("Recent") {
             ForEach(entries.prefix(Self.recentCount)) { entry in
                 LogEntryRow(entry: entry) { entry in
                     switch entry {
                     case .fill(let f, _): editing = f
+                    case .empty(let e): editingEmpty = e
                     case .cost(let e): editingCost = e
                     }
                 }

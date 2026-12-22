@@ -1,14 +1,16 @@
 import SwiftUI
 import SwiftData
 
-/// One line of the car log: a fill-up or another cost.
+/// One line of the car log: a fill-up, an empty tank or another cost.
 enum LogEntry: Identifiable {
     case fill(FillUp, kmSincePrevious: Double?)
+    case empty(TankEmpty)
     case cost(Expense)
 
     var id: PersistentIdentifier {
         switch self {
         case .fill(let f, _): f.persistentModelID
+        case .empty(let e): e.persistentModelID
         case .cost(let e): e.persistentModelID
         }
     }
@@ -16,6 +18,7 @@ enum LogEntry: Identifiable {
     var date: Date {
         switch self {
         case .fill(let f, _): f.date
+        case .empty(let e): e.date
         case .cost(let e): e.date
         }
     }
@@ -23,16 +26,17 @@ enum LogEntry: Identifiable {
     var amd: Int {
         switch self {
         case .fill(let f, _): f.totalAMD
+        case .empty: 0
         case .cost(let e): e.amountAMD
         }
     }
 
-    /// Fill-ups (given newest first) and costs as one timeline, newest first.
-    static func merged(fills: [FillUp], expenses: [Expense]) -> [LogEntry] {
+    /// Fill-ups (given newest first), empty tanks and costs as one timeline, newest first.
+    static func merged(fills: [FillUp], empties: [TankEmpty], expenses: [Expense]) -> [LogEntry] {
         let f = fills.enumerated().map { i, fill in
             LogEntry.fill(fill, kmSincePrevious: i + 1 < fills.count ? fill.odometerKm - fills[i + 1].odometerKm : nil)
         }
-        return (f + expenses.map(LogEntry.cost)).sorted { $0.date > $1.date }
+        return (f + empties.map(LogEntry.empty) + expenses.map(LogEntry.cost)).sorted { $0.date > $1.date }
     }
 }
 
@@ -47,6 +51,7 @@ struct LogEntryRow: View {
         } label: {
             switch entry {
             case .fill(let fill, let km): FillUpRow(fill: fill, kmSincePrevious: km)
+            case .empty(let empty): TankEmptyRow(empty: empty)
             case .cost(let expense): ExpenseRow(expense: expense)
             }
         }
@@ -54,7 +59,7 @@ struct LogEntryRow: View {
     }
 }
 
-/// The whole car log, newest first, month by month: fill-ups and costs together or apart.
+/// The whole car log, newest first, month by month: fill-ups (with the empty tanks) and costs together or apart.
 struct HistoryView: View {
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", fills = "Fill-ups", costs = "Costs"
@@ -69,10 +74,12 @@ struct HistoryView: View {
 
     @Environment(\.modelContext) private var context
     @Query(sort: \FillUp.date, order: .reverse) private var fills: [FillUp]
+    @Query(sort: \TankEmpty.date, order: .reverse) private var empties: [TankEmpty]
     @Query(sort: \Expense.date, order: .reverse) private var expenses: [Expense]
 
     @State private var filter = Filter.all
     @State private var editingFill: FillUp?
+    @State private var editingEmpty: TankEmpty?
     @State private var editingCost: Expense?
     @State private var saveFailure: SaveFailure?
 
@@ -113,14 +120,15 @@ struct HistoryView: View {
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !fills.isEmpty || !expenses.isEmpty {
-                ShareLink(item: CarLogExport(csv: CarLogCSV.make(CarLogCSV.rows(fills: fills, expenses: expenses))),
+            if !fills.isEmpty || !empties.isEmpty || !expenses.isEmpty {
+                ShareLink(item: CarLogExport(csv: CarLogCSV.make(CarLogCSV.rows(fills: fills, empties: empties, expenses: expenses))),
                           preview: SharePreview("TrailDash car log (CSV)")) {
                     Label("Export CSV", systemImage: "square.and.arrow.up")
                 }
             }
         }
         .sheet(item: $editingFill) { FillUpForm(fill: $0) }
+        .sheet(item: $editingEmpty) { TankEmptyForm(empty: $0) }
         .sheet(item: $editingCost) { ExpenseForm(expense: $0) }
         .alert("Couldn't Delete", isPresented: Binding(get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }),
                presenting: saveFailure) { _ in
@@ -131,9 +139,9 @@ struct HistoryView: View {
     }
 
     private var months: [Month] {
-        let all = LogEntry.merged(fills: fills, expenses: expenses).filter { entry in
+        let all = LogEntry.merged(fills: fills, empties: empties, expenses: expenses).filter { entry in
             switch (filter, entry) {
-            case (.all, _), (.fills, .fill), (.costs, .cost): true
+            case (.all, _), (.fills, .fill), (.fills, .empty), (.costs, .cost): true
             default: false
             }
         }
@@ -160,6 +168,7 @@ struct HistoryView: View {
     private func open(_ entry: LogEntry) {
         switch entry {
         case .fill(let f, _): editingFill = f
+        case .empty(let e): editingEmpty = e
         case .cost(let e): editingCost = e
         }
     }
@@ -167,6 +176,7 @@ struct HistoryView: View {
     private func delete(_ entry: LogEntry) {
         switch entry {
         case .fill(let f, _): context.delete(f)
+        case .empty(let e): context.delete(e)
         case .cost(let e): context.delete(e)
         }
     }
@@ -208,6 +218,29 @@ struct FillUpRow: View {
         if let d = kmSincePrevious { parts.append(d < 0 ? "⚠ " + Fmt.km(-d) + " less than the fill-up before" : "+" + Fmt.km(d)) }
         if let p = fill.pricePerLitre { parts.append(Fmt.amd(p, digits: 0) + "/L") }
         return parts.joined(separator: " · ")
+    }
+}
+
+struct TankEmptyRow: View {
+    let empty: TankEmpty
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(CostSeries.color(CostStats.gas))
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("LPG Empty")
+                Text(details).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var details: String {
+        [empty.date.formatted(.dateTime.day().month(.abbreviated).year()),
+         empty.odometerKm.map(Fmt.km) ?? "no km"].joined(separator: " · ")
     }
 }
 
