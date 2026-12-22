@@ -242,7 +242,7 @@ struct CalibrationPage: View {
     }
 }
 
-/// Rarely touched: the fuel the engine runs on, logging, firmware.
+/// Rarely touched: the fuel the engine runs on, logging, the SD card's files, firmware.
 struct AdvancedPage: View {
     @EnvironmentObject private var link: LinkManager
     private typealias Key = DeviceConfig.Key
@@ -273,6 +273,10 @@ struct AdvancedPage: View {
                 OBDSection(probe: config.probeAvailable ? link.boolBinding(Key.obdProbe) : nil,
                            elm: config.has(Key.obdElm) ? link.boolBinding(Key.obdElm) : nil,
                            name: config.string(Key.obdName))
+            }
+
+            if link.filesSupported {
+                FilesSection()
             }
 
             if let firmware = config.firmware {

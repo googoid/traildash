@@ -89,6 +89,7 @@ if command -v swiftc >/dev/null; then
   swift_check odometer_test Odometer
   swift_check link_test LinkPolicy
   swift_check config_sync_test DeviceConfig ConfigSync ReadWaiters
+  swift_check files_swift_test FileTransfer
   if [ "$(uname)" = Darwin ]; then   # CryptoKit; the car log models need SwiftData
     swift_check pairing_swift_test Pairing
     target="-target $(uname -m)-apple-macos14" \

@@ -11,6 +11,7 @@
 #include <sstream>
 #include <string>
 #include "ble.h"
+#include "files.h"
 #include "ota.h"
 #include "pairing.h"
 #include "settings.h"
@@ -69,6 +70,8 @@ int main() {
   uuid(nav, "odometer", ODO_CHAR_UUID);
   uuid(nav, "ota", OTA_CHAR_UUID);
   uuid(nav, "otaData", OTA_DATA_CHAR_UUID);
+  uuid(nav, "files", FILES_CHAR_UUID);
+  uuid(nav, "filesData", FILES_DATA_CHAR_UUID);
   number("NavProtocol.swift", nav, "flagSpeed", NAV_FLAG_SPEED);
   number("NavProtocol.swift", nav, "flagCourse", NAV_FLAG_COURSE);
 
@@ -137,6 +140,32 @@ int main() {
   number(ff, proto, "opBegin", ota::OP_BEGIN);
   number(ff, proto, "opFinish", ota::OP_FINISH);
   number(ff, proto, "opAbort", ota::OP_ABORT);
+
+  // ---- SD card files
+  const std::string ft = read("ios/TrailDashLink/FileTransfer.swift");
+  const char* tf = "FileTransfer.swift";
+  const std::string fproto = block(tf, ft, "enum FileProtocol");
+  const std::map<const char*, long> wantOps = {{"opList", files::OP_LIST}, {"opRead", files::OP_READ},
+      {"opWrite", files::OP_WRITE}, {"opMkdir", files::OP_MKDIR}, {"opDelete", files::OP_DELETE},
+      {"opAck", files::OP_ACK}, {"opAbort", files::OP_ABORT}, {"dataHeader", (long)files::DATA_HDR},
+      {"maxPath", (long)files::MAX_PATH}, {"window", files::WINDOW}, {"ackBytes", files::ACK_BYTES}};
+  for (const auto& [name, value] : wantOps) number(tf, fproto, name, value);
+  const std::string fstatus = block(tf, ft, "struct FileStatus");
+  number(tf, fstatus, "version", files::VERSION);
+  number(tf, fstatus, "length", files::STATUS_LEN);
+  number(tf, fstatus, "flagResend", files::FLAG_RESEND);
+  number(tf, fstatus, "flagTruncated", files::FLAG_TRUNCATED);
+  const std::string fstates = block(tf, ft.substr(ft.find("struct FileStatus")), "enum State: UInt8");
+  const std::map<const char*, long> wantFileStates = {{"idle", files::IDLE}, {"working", files::WORKING},
+      {"sending", files::SENDING}, {"receiving", files::RECEIVING}, {"done", files::DONE}, {"failed", files::FAILED}};
+  for (const auto& [name, value] : wantFileStates) number(tf, fstates, name, value);
+  const std::string ferrors = block(tf, ft, "enum Failure: UInt8");
+  const std::map<const char*, long> wantFileErrors = {{"request", files::ERR_REQUEST}, {"notPaired", files::ERR_NOT_PAIRED},
+      {"noCard", files::ERR_NO_CARD}, {"notFound", files::ERR_NOT_FOUND}, {"isFolder", files::ERR_IS_DIR},
+      {"notFolder", files::ERR_NOT_DIR}, {"inUse", files::ERR_IN_USE}, {"notEmpty", files::ERR_NOT_EMPTY},
+      {"exists", files::ERR_EXISTS}, {"full", files::ERR_FULL}, {"card", files::ERR_CARD},
+      {"memory", files::ERR_MEMORY}, {"stalled", files::ERR_STALLED}, {"link", files::ERR_LINK}};
+  for (const auto& [name, value] : wantFileErrors) number(tf, ferrors, name, value);
 
   if (failures) return 1;
   puts("protocol (firmware and app agree) tests passed");

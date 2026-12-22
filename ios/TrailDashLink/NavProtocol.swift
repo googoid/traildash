@@ -21,6 +21,10 @@ enum NavProtocol {
     static let ota = CBUUID(string: "6DB4507A-0251-46F6-A1DD-95A788BD1851")
     static let otaData = CBUUID(string: "76ECE8B6-E73F-4D05-9022-9FC0A1B38323")
 
+    /// SD card files: control (write, notify) and data (write without response, notify). See FileTransfer.swift.
+    static let files = CBUUID(string: "DD73CC49-4972-493A-9929-2C9DE727D10F")
+    static let filesData = CBUUID(string: "8099FA5D-253B-4C25-8E60-F8424A58437C")
+
     static let flagSpeed: UInt8 = 0x01
     static let flagCourse: UInt8 = 0x02
 

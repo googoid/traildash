@@ -192,7 +192,8 @@ and five pages; with TrailDash connected each row shows its current values:
 - **Phone Link**: send speed on/off, restart after swipe-away, the Location permission, pairing,
   connection details and *Forget Device*. This page also works without TrailDash connected.
 - **Advanced**: fuel (LPG / petrol), drive log on/off + interval, OBD probe (bench firmware only), Bluetooth OBD adapter
-  (on/off + name), firmware revision and [update](#firmware-update-from-the-phone).
+  (on/off + name), the [SD card's files](#sd-card-files-from-the-phone), firmware revision and
+  [update](#firmware-update-from-the-phone).
 
 The device pages change the `config.txt` settings live.
 **Odometer**: TrailDash counts a total km that is never reset (from the car's corrected speed, kept in
@@ -358,6 +359,23 @@ whenever its version differs from what the display runs.
 
 Protocol: `src/ota.h`. Host test: `tools/test/ota_test.cpp`.
 
+## SD card files from the phone
+
+*TrailDash → Advanced → Files* browses the display's SD card over Bluetooth, no card reader needed.
+Tap a file to download it: it opens in Quick Look, and *Share* saves it to Files, AirDrops it and so on.
+**+** uploads a file from the phone into the open folder (a file of the same name is replaced, after a
+question), or makes a folder; swipe left to delete a file or an empty folder. Pull down to read the folder again.
+
+Only the [paired](#pairing) phone can use it. A transfer runs at Bluetooth LE speed: fine for drive logs and text files,
+slow for a 30 MB `imu.bin` (a card reader is quicker for those); keep the phone near the display. The display keeps
+logging meanwhile. The drive log being written can be downloaded, but not replaced or deleted. An upload is
+written to `/.tdupload.tmp` and takes the file's place only once all of it is on the card, so a broken transfer never
+leaves half a file. TrailDash reads `config.txt` only at start-up, and rewrites it with every settings change, so restart
+it after uploading one.
+
+Protocol: `src/files.h` (control + data characteristics, listing format, flow control). Host tests:
+`tools/test/files_test.cpp` (firmware) and `tools/test/files_swift_test.swift` (app).
+
 ## Settings and SD card
 
 `src/config.h` holds the defaults (and filter tuning). With a microSD card (FAT32) in the display,
@@ -375,6 +393,7 @@ limits and EcoFlow account ID are local settings and cannot be changed from the 
 | `/incl/state_a.txt`, `state_b.txt` | peak angles, max speed, trips A and B, fuel used for the average, odometer, drive log counter |
 | `/incl/link_a.txt`, `link_b.txt` | Bluetooth [pairing](#pairing): the phone's key, the sensors' addresses |
 | `/incl/logs/NNNNN.csv` | drive log, one file per power-up: angles, speed + source, heading, OBD values, trips A and B, air bag pressures |
+| `/.tdupload.tmp` | a file [coming in from the phone](#sd-card-files-from-the-phone), until all of it is there |
 | `/incl/update.bin`, `update.txt` | a [firmware update](#firmware-update-from-the-phone) waiting for the next start-up; removed when it is installed |
 | `/incl/ecoflow.txt` | EcoFlow Delta 2 diagnostics: advertisement + encryption type, services, first frames |
 | `/incl/can.txt` | CAN bus log (`can_listen = 1` and `can_log = 1`): every changed frame of the car's bus, `seconds ID len data`; renamed to `can.txt.old` above 64 MB |
@@ -386,7 +405,7 @@ cut during a write keeps the previous version. The drive log reaches the card ev
 Without a card the level reference falls back to internal flash (screen blinks while saving) and
 nothing else is kept. A level reference already in flash is copied to a new card automatically.
 
-Without a card reader, over USB serial: `s` lists the files, `o` prints the end of `obd.txt`,
+Without a card reader: the app's [file browser](#sd-card-files-from-the-phone), or over USB serial: `s` lists the files, `o` prints the end of `obd.txt`,
 `b` the end of `probe.txt` (`b500` = its last 500 KB),
 `c21` prints drive log 21, `v` prints the current screen, trips, fuel and comparison totals.
 `t` resets trip A + max, `T` trip B + average fuel, `e` prints the EcoFlow state, `a` the air bag sensors, `y` the boot timing, `u<digits>` sets `ecoflow_user`,

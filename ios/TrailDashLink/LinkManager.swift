@@ -82,6 +82,13 @@ final class LinkManager: NSObject, ObservableObject {
     var onOtaStatus: ((OtaStatus) -> Void)?
     var onOtaReady: (() -> Void)?
     var onOtaLinkLost: (() -> Void)?
+    /// The SD card's files can be read and written over this link (FileTransfers does it).
+    @Published private(set) var filesSupported = false
+    /// SD card files, on the main queue: the device's status, download data, room for more, link lost.
+    var onFilesStatus: ((FileStatus) -> Void)?
+    var onFilesData: ((Data) -> Void)?
+    var onFilesReady: (() -> Void)?
+    var onFilesLinkLost: (() -> Void)?
     @Published var enabled: Bool {
         didSet {
             UserDefaults.standard.set(enabled, forKey: Keys.enabled)
@@ -113,6 +120,8 @@ final class LinkManager: NSObject, ObservableObject {
     private var pairChar: CBCharacteristic?
     private var otaChar: CBCharacteristic?
     private var otaDataChar: CBCharacteristic?
+    private var filesChar: CBCharacteristic?
+    private var filesDataChar: CBCharacteristic?
     private var odoChar: CBCharacteristic?   // the device sends its odometer by itself (newer firmware)
     private var odoTimer: Timer?             // ... else the settings are read again now and then
     private var odoSetByUser = false         // an odometer the user typed is on its way to the device
@@ -442,6 +451,27 @@ final class LinkManager: NSObject, ObservableObject {
         return true
     }
 
+    // MARK: SD card files (the transfers themselves are in FileTransfers)
+
+    /// A request to the card; the answer comes through `onFilesStatus`.
+    func filesControl(_ data: Data) async throws {
+        try await write(data, to: filesChar)
+    }
+
+    /// Upload bytes that fit in one data packet.
+    var filesChunkLength: Int {
+        max(20, (peripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 24) - FileProtocol.dataHeader)
+    }
+
+    /// Queue an upload packet (or, `control`, an acknowledgement of download data). False: no
+    /// room right now, `onFilesReady` says when to go on.
+    func filesSend(_ packet: Data, control: Bool = false) -> Bool {
+        guard let p = peripheral, let c = control ? filesChar : filesDataChar, p.state == .connected,
+              p.canSendWriteWithoutResponse else { return false }
+        p.writeValue(packet, for: c, type: .withoutResponse)
+        return true
+    }
+
     /// One acknowledged write at a time (control, air bag and pairing characteristics).
     private func write(_ data: Data, to characteristic: CBCharacteristic?) async throws {
         guard let p = peripheral, p.state == .connected else { throw DeviceLinkError.notConnected }
@@ -461,6 +491,7 @@ final class LinkManager: NSObject, ObservableObject {
                 self.airChar = nil
                 self.pairChar = nil
                 self.otaChar = nil
+                self.filesChar = nil
                 self.central.cancelPeripheralConnection(p)
             }
             p.writeValue(data, for: c, type: .withResponse)
@@ -526,6 +557,10 @@ final class LinkManager: NSObject, ObservableObject {
         pairChar = nil
         otaChar = nil
         otaDataChar = nil
+        filesChar = nil
+        filesDataChar = nil
+        filesSupported = false
+        onFilesLinkLost?()
         odoChar = nil
         odoTimer?.invalidate()
         odoTimer = nil
@@ -678,7 +713,7 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
         }
         p.discoverCharacteristics([NavProtocol.characteristic, NavProtocol.config, NavProtocol.control,
                                    NavProtocol.air, NavProtocol.pairing, NavProtocol.ota, NavProtocol.otaData,
-                                   NavProtocol.odometer], for: s)
+                                   NavProtocol.files, NavProtocol.filesData, NavProtocol.odometer], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
@@ -701,6 +736,13 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
         otaSupported = otaChar != nil && otaDataChar != nil
         odoChar = chars.first { $0.uuid == NavProtocol.odometer }
         if let otaChar, otaSupported { p.setNotifyValue(true, for: otaChar) }
+        filesChar = chars.first { $0.uuid == NavProtocol.files }
+        filesDataChar = chars.first { $0.uuid == NavProtocol.filesData }
+        filesSupported = filesChar != nil && filesDataChar != nil
+        if let filesChar, let filesDataChar, filesSupported {
+            p.setNotifyValue(true, for: filesChar)
+            p.setNotifyValue(true, for: filesDataChar)
+        }
         proofSent = false
         provingKey = false
         linkStarted = false
@@ -717,6 +759,14 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
         guard p == peripheral else { return }
         if c == otaChar {
             if error == nil, let status = c.value.flatMap({ OtaStatus(data: $0) }) { onOtaStatus?(status) }
+            return
+        }
+        if c == filesDataChar {
+            if error == nil, let data = c.value { onFilesData?(data) }
+            return
+        }
+        if c == filesChar {
+            if error == nil, let status = c.value.flatMap({ FileStatus(data: $0) }) { onFilesStatus?(status) }
             return
         }
         if c == odoChar {   // sent by the device when its odometer moved
@@ -752,7 +802,9 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse p: CBPeripheral) {
-        if p == peripheral { onOtaReady?() }
+        guard p == peripheral else { return }
+        onOtaReady?()
+        onFilesReady?()
     }
 
     /// A value from the connected device: kept unless it is a placeholder (see OdometerCache).
@@ -771,7 +823,8 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
         guard p == peripheral,
-              c == configChar || c == controlChar || c == airChar || c == pairChar || c == otaChar else { return }
+              c == configChar || c == controlChar || c == airChar || c == pairChar || c == otaChar || c == filesChar
+        else { return }
         if c == pairChar, provingKey {   // the proof went out: ask what the device made of it
             provingKey = false
             p.readValue(for: c)
@@ -787,7 +840,7 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
             case .write:
                 flushConfig()
             }
-        case NavProtocol.control, NavProtocol.air, NavProtocol.pairing, NavProtocol.ota:
+        case NavProtocol.control, NavProtocol.air, NavProtocol.pairing, NavProtocol.ota, NavProtocol.files:
             let waiter = commandWaiter
             commandWaiter = nil
             if let error { waiter?.resume(throwing: error) } else { waiter?.resume() }
