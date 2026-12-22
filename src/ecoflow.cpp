@@ -330,6 +330,9 @@ static size_t process(uint8_t want, size_t minLen, uint8_t* reply, efproto::Fram
       else if (n && plain[0] != 0xAA && rawLogged < 6) { rawLogged++; elogHex("undecodable", plain, n < 48 ? n : 48); }
     }
     drop(used);
+    // auth->payload points into `plain`: the next packet (often the first heartbeat, right behind
+    // the login reply) would overwrite it before the caller reads it. Leave that for the next call.
+    if (gotAuth && *gotAuth) break;
   }
   return got;
 }
