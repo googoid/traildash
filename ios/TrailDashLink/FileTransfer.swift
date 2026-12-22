@@ -10,6 +10,7 @@ enum FileProtocol {
     static let opDelete: UInt8 = 5
     static let opAck: UInt8 = 6
     static let opAbort: UInt8 = 7
+    static let opDeleteAll: UInt8 = 8
     static let dataHeader = 4
     static let maxPath = 120
     /// Bytes either side may have on their way, and how often the receiver says how far it got.
@@ -20,7 +21,10 @@ enum FileProtocol {
     static func read(_ path: String, from offset: Int = 0) -> Data { request(opRead, number: offset, path: path) }
     static func write(_ path: String, size: Int) -> Data { request(opWrite, number: size, path: path) }
     static func makeFolder(_ path: String) -> Data { request(opMkdir, path: path) }
+    /// A file or an empty folder.
     static func delete(_ path: String) -> Data { request(opDelete, path: path) }
+    /// A file, or a folder with everything in it (newer firmware; an older one refuses it as a malformed request).
+    static func deleteAll(_ path: String) -> Data { request(opDeleteAll, path: path) }
     static func ack(_ offset: Int) -> Data { Data([opAck]) + u32(offset) }
     static let abort = Data([opAbort])
 
@@ -96,8 +100,8 @@ struct FileStatus: Equatable {
         case .notFound: "It isn't on the card (any more)."
         case .isFolder: "There's a folder of that name."
         case .notFolder: "That's a file, not a folder."
-        case .inUse: "TrailDash is writing the drive log to this file. Switch the drive log off first, or wait for the next drive."
-        case .notEmpty: "Only an empty folder can be deleted."
+        case .inUse: "TrailDash is writing the drive log to this file, or to one in this folder. Switch the drive log off first, or wait for the next drive."
+        case .notEmpty: "This TrailDash deletes only empty folders. Update its firmware to delete a folder with everything in it."
         case .exists: "There's already something of that name."
         case .full: "The SD card is full."
         case .card: "TrailDash couldn't read or write its SD card."

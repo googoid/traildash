@@ -3,11 +3,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum FileTransferError: LocalizedError {
-    case device(String), outOfOrder, incomplete, stalled, linkLost, nameNotAllowed
+    /// The device refused or gave up; `code` is its files::Error.
+    case device(String, code: UInt8 = 0), outOfOrder, incomplete, stalled, linkLost, nameNotAllowed
 
     var errorDescription: String? {
         switch self {
-        case .device(let why): why
+        case .device(let why, _): why
         case .outOfOrder, .incomplete: "The file arrived incomplete. Try again."
         case .stalled: "TrailDash stopped answering. Stay close to it and try again."
         case .linkLost: "The connection to TrailDash was lost."
@@ -25,10 +26,11 @@ enum FileTransferError: LocalizedError {
 final class FileTransfers: ObservableObject {
     static let shared = FileTransfers()
 
-    /// A download or upload under way, for the progress bar.
+    /// A download, upload or delete under way, for the progress bar.
     struct Progress: Equatable {
         let title: String
-        let fraction: Double
+        /// nil: no telling how far it is (one folder being deleted).
+        let fraction: Double?
     }
     @Published private(set) var progress: Progress?
     /// A request is under way (or being called off): no other one until it's over.
@@ -38,6 +40,7 @@ final class FileTransfers: ObservableObject {
         case listing(DownloadBuffer)
         case download(DownloadBuffer, title: String)
         case upload(Data, title: String)
+        case deleting(Progress)
         case simple
     }
 
@@ -89,8 +92,24 @@ final class FileTransfers: ObservableObject {
         _ = try await run(FileProtocol.makeFolder(path), .simple)
     }
 
-    func delete(_ path: String) async throws {
-        _ = try await run(FileProtocol.delete(path), .simple)
+    /// Remove the files and folders, a folder with everything in it, one after another. Stops at
+    /// the first that fails (or on cancel): the ones before it are gone.
+    func delete(_ items: [(path: String, isFolder: Bool)]) async throws {
+        for (i, item) in items.enumerated() {
+            let name = item.path.split(separator: "/").last.map(String.init) ?? item.path
+            let job = Job.deleting(items.count == 1
+                ? Progress(title: "Deleting \(name)", fraction: nil)
+                : Progress(title: "Deleting \(i + 1) of \(items.count): \(name)", fraction: Double(i) / Double(items.count)))
+            guard item.isFolder else {
+                _ = try await run(FileProtocol.delete(item.path), job)
+                continue
+            }
+            do {
+                _ = try await run(FileProtocol.deleteAll(item.path), job)
+            } catch FileTransferError.device(_, let code) where code == FileStatus.Failure.request.rawValue {
+                _ = try await run(FileProtocol.delete(item.path), job)   // older firmware: empty folders only
+            }
+        }
     }
 
     func cancel() {
@@ -115,6 +134,8 @@ final class FileTransfers: ObservableObject {
         case .download(_, let title), .upload(_, let title):
             progress = Progress(title: title, fraction: 0)
             UIApplication.shared.isIdleTimerDisabled = true   // a locked phone slows Bluetooth down
+        case .deleting(let p):
+            progress = p
         default:
             break
         }
@@ -153,11 +174,11 @@ final class FileTransfers: ObservableObject {
                 // the data notifications all come before this one
                 guard buffer.offset == status.size else { return end(.failure(FileTransferError.incomplete), abort: false) }
                 end(.success((status, buffer.data)), abort: false)
-            case .upload, .simple:
+            case .upload, .deleting, .simple:
                 end(.success((status, Data())), abort: false)
             }
         case .failed:
-            end(.failure(FileTransferError.device(status.failure)), abort: false)
+            end(.failure(FileTransferError.device(status.failure, code: status.error)), abort: false)
         }
     }
 
@@ -279,7 +300,7 @@ struct FilesSection: View {
         } header: {
             Text("SD Card")
         } footer: {
-            Text(obstacle ?? "Browse TrailDash's card: download drive logs and other files, upload files, make folders.")
+            Text(obstacle ?? "Browse TrailDash's card: download drive logs and other files, upload files, make and delete folders.")
         }
     }
 
@@ -293,6 +314,7 @@ struct FilesSection: View {
 }
 
 /// One folder of the card. A file opens in Quick Look once downloaded (Share saves it elsewhere).
+/// Select picks several files and folders to delete at once.
 struct FolderView: View {
     let path: String
     @EnvironmentObject private var link: LinkManager
@@ -305,7 +327,9 @@ struct FolderView: View {
     @State private var importing = false
     @State private var naming = false
     @State private var newName = ""
-    @State private var toDelete: FileEntry?
+    @State private var toDelete: [FileEntry]?
+    @State private var selection = Set<String>()
+    @State private var editMode = EditMode.inactive
     @State private var toReplace: PendingUpload?
     @State private var preview: URL?
 
@@ -327,7 +351,7 @@ struct FolderView: View {
         listing
             .navigationTitle(path.isEmpty ? "SD Card" : String(path.split(separator: "/").last ?? ""))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .primaryAction) { addMenu } }
+            .toolbar { toolbar }
             .refreshable { await load() }
             .task { if entries == nil { await load() } }
             .safeAreaInset(edge: .bottom) {
@@ -336,7 +360,7 @@ struct FolderView: View {
     }
 
     private var listing: some View {
-        List {
+        List(selection: $selection) {
             if let entries {
                 Section {
                     if entries.isEmpty {
@@ -361,6 +385,39 @@ struct FolderView: View {
                 }
             }
         }
+        .environment(\.editMode, $editMode)
+    }
+
+    private var selecting: Bool { editMode.isEditing }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if selecting {
+                Button("Done") { stopSelecting() }.bold()
+            } else {
+                Button("Select") { editMode = .active }
+                    .disabled(transfers.busy || entries?.isEmpty != false)
+                addMenu
+            }
+        }
+        if selecting {
+            ToolbarItemGroup(placement: .bottomBar) {
+                let all = Set(entries?.map(\.id) ?? [])
+                Button(selection == all ? "Deselect All" : "Select All") { selection = selection == all ? [] : all }
+                    .disabled(all.isEmpty)
+                Spacer()
+                Button("Delete", role: .destructive) {
+                    toDelete = entries?.filter { selection.contains($0.id) }
+                }
+                .disabled(selection.isEmpty || transfers.busy)
+            }
+        }
+    }
+
+    private func stopSelecting() {
+        editMode = .inactive
+        selection = []
     }
 
     private var addMenu: some View {
@@ -386,13 +443,13 @@ struct FolderView: View {
                 Button("Create") { act { try await transfers.makeFolder(FileProtocol.join(path, newName)) } }
                 Button("Cancel", role: .cancel) {}
             }
-            .confirmationDialog("Delete \(toDelete?.name ?? "")?", isPresented: present($toDelete),
-                                titleVisibility: .visible, presenting: toDelete) { entry in
-                Button("Delete", role: .destructive) {
-                    act { try await transfers.delete(FileProtocol.join(path, entry.name)) }
-                }
-            } message: { entry in
-                Text(entry.isFolder ? "Only an empty folder can be deleted." : "It is removed from TrailDash's SD card.")
+            .confirmationDialog(deleteTitle, isPresented: present($toDelete),
+                                titleVisibility: .visible, presenting: toDelete) { items in
+                Button("Delete", role: .destructive) { delete(items) }
+            } message: { items in
+                Text(items.contains(where: \.isFolder)
+                     ? "Folders are removed with everything in them. This can't be undone."
+                     : "Removed from TrailDash's SD card. This can't be undone.")
             }
             .confirmationDialog("Replace \(toReplace?.name ?? "")?", isPresented: present($toReplace),
                                 titleVisibility: .visible, presenting: toReplace) { upload in
@@ -416,7 +473,7 @@ struct FolderView: View {
                 }
             } else {
                 Button {
-                    open(entry)
+                    if !selecting { open(entry) }
                 } label: {
                     HStack {
                         Label(entry.name, systemImage: icon(entry.name))
@@ -432,16 +489,22 @@ struct FolderView: View {
         }
         .disabled(transfers.busy)
         .swipeActions {
-            Button(role: .destructive) { toDelete = entry } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { toDelete = [entry] } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
     private func progressBar(_ progress: FileTransfers.Progress) -> some View {
         HStack(spacing: 12) {
-            ProgressView(value: progress.fraction) {
+            if let fraction = progress.fraction {
+                ProgressView(value: fraction) {
+                    Text(progress.title).font(.subheadline).lineLimit(1)
+                } currentValueLabel: {
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+                }
+            } else {
+                ProgressView()
                 Text(progress.title).font(.subheadline).lineLimit(1)
-            } currentValueLabel: {
-                Text(progress.fraction.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+                Spacer()
             }
             Button("Cancel", role: .destructive) { transfers.cancel() }
         }
@@ -463,6 +526,7 @@ struct FolderView: View {
             let (list, cut) = try await transfers.list(path)
             entries = list
             truncated = cut
+            selection.formIntersection(list.map(\.id))   // what's gone can't stay selected
             loadError = nil
         } catch is CancellationError {
         } catch {
@@ -496,6 +560,16 @@ struct FolderView: View {
         } catch {
             actionError = error.localizedDescription
         }
+    }
+
+    private var deleteTitle: String {
+        guard let toDelete else { return "" }
+        return toDelete.count == 1 ? "Delete \(toDelete[0].name)?" : "Delete \(toDelete.count) Items?"
+    }
+
+    private func delete(_ items: [FileEntry]) {
+        stopSelecting()
+        act { try await transfers.delete(items.map { (FileProtocol.join(path, $0.name), $0.isFolder) }) }
     }
 
     private func send(_ upload: PendingUpload) {

@@ -146,7 +146,7 @@ int main() {
   const char* tf = "FileTransfer.swift";
   const std::string fproto = block(tf, ft, "enum FileProtocol");
   const std::map<const char*, long> wantOps = {{"opList", files::OP_LIST}, {"opRead", files::OP_READ},
-      {"opWrite", files::OP_WRITE}, {"opMkdir", files::OP_MKDIR}, {"opDelete", files::OP_DELETE},
+      {"opWrite", files::OP_WRITE}, {"opMkdir", files::OP_MKDIR}, {"opDelete", files::OP_DELETE}, {"opDeleteAll", files::OP_DELETE_ALL},
       {"opAck", files::OP_ACK}, {"opAbort", files::OP_ABORT}, {"dataHeader", (long)files::DATA_HDR},
       {"maxPath", (long)files::MAX_PATH}, {"window", files::WINDOW}, {"ackBytes", files::ACK_BYTES}};
   for (const auto& [name, value] : wantOps) number(tf, fproto, name, value);

@@ -16,6 +16,8 @@ struct FilesSwiftTest {
         precondition(FileProtocol.write("a/b", size: 70000) == Data([3, 0x70, 0x11, 0x01, 0]) + Data("a/b".utf8))
         precondition(FileProtocol.ack(4096) == Data([6, 0, 0x10, 0, 0]))
         precondition(FileProtocol.abort == Data([7]))
+        precondition(FileProtocol.delete("a") == Data([5, UInt8(ascii: "a")]))
+        precondition(FileProtocol.deleteAll("a/b") == Data([8]) + Data("a/b".utf8))
         let data = Data(0..<10)
         precondition(FileProtocol.packet(data, offset: 3, length: 4) == Data([3, 0, 0, 0, 3, 4, 5, 6]))
         precondition(FileProtocol.packet(data.dropFirst(2), offset: 1, length: 2) == Data([1, 0, 0, 0, 3, 4]))   // a slice

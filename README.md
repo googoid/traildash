@@ -364,11 +364,14 @@ Protocol: `src/ota.h`. Host test: `tools/test/ota_test.cpp`.
 *TrailDash → Advanced → Files* browses the display's SD card over Bluetooth, no card reader needed.
 Tap a file to download it: it opens in Quick Look, and *Share* saves it to Files, AirDrops it and so on.
 **+** uploads a file from the phone into the open folder (a file of the same name is replaced, after a
-question), or makes a folder; swipe left to delete a file or an empty folder. Pull down to read the folder again.
+question), or makes a folder. Swipe left to delete a file or a folder, or tap *Select* to pick several and delete
+them at once; a folder goes with everything in it (firmware before this asks for an empty one). Pull down to read
+the folder again.
 
 Only the [paired](#pairing) phone can use it. A transfer runs at Bluetooth LE speed: fine for drive logs and text files,
 slow for a 30 MB `imu.bin` (a card reader is quicker for those); keep the phone near the display. The display keeps
-logging meanwhile. The drive log being written can be downloaded, but not replaced or deleted. An upload is
+logging meanwhile, also while a big folder is deleted (a few files per pass). The drive log being written can be
+downloaded, but not replaced or deleted, nor the folders it is in. An upload is
 written to `/.tdupload.tmp` and takes the file's place only once all of it is on the card, so a broken transfer never
 leaves half a file. TrailDash reads `config.txt` only at start-up, and rewrites it with every settings change, so restart
 it after uploading one.
