@@ -19,6 +19,9 @@ import CoreLocation
 /// The manager is created at process launch (`shared`), not by the UI, because a background
 /// relaunch doesn't build any SwiftUI views.
 ///
+/// `sendSpeed` switches only the GPS part off. The connection stays, for the settings, the
+/// odometer, files and updates; Bluetooth events wake the app for them without GPS.
+///
 /// Device settings (see DeviceConfig): read on every connect; a change updates `config` at once
 /// (the UI never waits) and is written in the background, see ConfigSync.
 ///
@@ -89,21 +92,28 @@ final class LinkManager: NSObject, ObservableObject {
     var onFilesData: ((Data) -> Void)?
     var onFilesReady: (() -> Void)?
     var onFilesLinkLost: (() -> Void)?
-    @Published var enabled: Bool {
+    /// Send the phone's speed and heading (GPS). The connection itself doesn't depend on it.
+    @Published var sendSpeed: Bool {
         didSet {
-            UserDefaults.standard.set(enabled, forKey: Keys.enabled)
-            enabled ? start() : stop()
+            UserDefaults.standard.set(sendSpeed, forKey: Keys.sendSpeed)
+            if sendSpeed {
+                requestLocationIfNeeded()
+                if linkStarted { startLocation() }
+            } else {
+                stopLocation()
+            }
         }
     }
     @Published var relaunchAfterSwipe: Bool {
         didSet {
             UserDefaults.standard.set(relaunchAfterSwipe, forKey: Keys.relaunch)
+            requestLocationIfNeeded()
             updateRelaunchMonitoring()
         }
     }
 
     private enum Keys {
-        static let enabled = "enabled"
+        static let sendSpeed = "enabled"   // (the name it was first saved under)
         static let relaunch = "relaunchAfterSwipe"
         static let peripheral = "peripheralID"
         static let odoKm = "odometerKm", odoAt = "odometerAt", odoDevice = "odometerDevice"
@@ -188,7 +198,7 @@ final class LinkManager: NSObject, ObservableObject {
     @Published private(set) var hasRememberedDevice = false
 
     override init() {
-        enabled = UserDefaults.standard.object(forKey: Keys.enabled) as? Bool ?? true
+        sendSpeed = UserDefaults.standard.object(forKey: Keys.sendSpeed) as? Bool ?? true
         relaunchAfterSwipe = UserDefaults.standard.bool(forKey: Keys.relaunch)
         hasRememberedDevice = UserDefaults.standard.string(forKey: Keys.peripheral) != nil
         super.init()
@@ -203,7 +213,9 @@ final class LinkManager: NSObject, ObservableObject {
         central = CBCentralManager(delegate: self, queue: nil,
                                    options: [CBCentralManagerOptionRestoreIdentifierKey: Keys.restore])
         location.stopUpdatingLocation()   // GPS starts only once TrailDash is connected
-        if enabled { start() }
+        requestLocationIfNeeded()
+        updateRelaunchMonitoring()
+        connectOrScan()
     }
 
     // MARK: control
@@ -212,7 +224,11 @@ final class LinkManager: NSObject, ObservableObject {
     /// request while another system alert (e.g. the Bluetooth prompt) is showing, so this is
     /// retried after Bluetooth settles and whenever the app becomes active.
     func requestLocationIfNeeded() {
-        guard enabled else { return }
+        if sendSpeed || relaunchAfterSwipe { requestLocation() }   // nothing else here uses it
+    }
+
+    /// The same, asked for by the user.
+    func requestLocation() {
         switch location.authorizationStatus {
         case .notDetermined:
             location.requestWhenInUseAuthorization()
@@ -224,13 +240,6 @@ final class LinkManager: NSObject, ObservableObject {
         }
     }
 
-    private func start() {
-        requestLocationIfNeeded()
-        updateRelaunchMonitoring()
-        connectOrScan()
-        if navChar != nil { startLocation() }
-    }
-
     private var locationAllowed: Bool {
         let auth = location.authorizationStatus
         return auth == .authorizedWhenInUse || auth == .authorizedAlways
@@ -238,7 +247,7 @@ final class LinkManager: NSObject, ObservableObject {
 
     /// GPS on — only called while TrailDash is connected.
     private func startLocation() {
-        guard enabled, locationAllowed else { return }
+        guard sendSpeed, locationAllowed else { return }
         location.allowsBackgroundLocationUpdates = true
         location.startUpdatingLocation()
     }
@@ -251,21 +260,12 @@ final class LinkManager: NSObject, ObservableObject {
     }
 
     private func updateRelaunchMonitoring() {
-        if enabled, relaunchAfterSwipe, locationAllowed,
+        if relaunchAfterSwipe, locationAllowed,
            CLLocationManager.significantLocationChangeMonitoringAvailable() {
             location.startMonitoringSignificantLocationChanges()
         } else {
             location.stopMonitoringSignificantLocationChanges()
         }
-    }
-
-    private func stop() {
-        stopLocation()
-        updateRelaunchMonitoring()
-        if central.isScanning { central.stopScan() }
-        if let p = peripheral { central.cancelPeripheralConnection(p) }
-        dropCharacteristics()
-        if central.state == .poweredOn { bleState = .searching }
     }
 
     /// Forget the paired device and look for any TrailDash again.
@@ -280,7 +280,7 @@ final class LinkManager: NSObject, ObservableObject {
     }
 
     private func connectOrScan() {
-        guard enabled, central.state == .poweredOn else { return }
+        guard central.state == .poweredOn else { return }
         if let p = peripheral, p.state == .connected || p.state == .connecting { return }
 
         // Already connected to iOS (e.g. by another app instance before restoration)?
@@ -644,14 +644,7 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
         requestLocationIfNeeded()
         switch central.state {
         case .poweredOn:
-            switch LinkPolicy.poweredOn(enabled: enabled, hasPeripheral: peripheral != nil) {
-            case .connect: connect(peripheral!)
-            case .scan: connectOrScan()
-            case .drop:   // handed back by iOS although the link is switched off in the app
-                central.cancelPeripheralConnection(peripheral!)
-                dropCharacteristics()
-                bleState = .searching
-            }
+            if let p = peripheral { connect(p) } else { connectOrScan() }   // (p: maybe handed back by iOS)
         default:   // off, not allowed, resetting: whatever was connected is gone
             bleState = central.state == .unauthorized ? .unauthorized : .off
             dropCharacteristics()
@@ -668,7 +661,7 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
     }
 
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
-        guard enabled, LinkPolicy.isCurrent(p.identifier, current: peripheral?.identifier) else {
+        guard LinkPolicy.isCurrent(p.identifier, current: peripheral?.identifier) else {
             central.cancelPeripheralConnection(p)   // a connect that came through late: not our device (any more)
             return
         }
@@ -684,12 +677,11 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
         guard LinkPolicy.isCurrent(p.identifier, current: peripheral?.identifier) else { return }
         dropCharacteristics()
         stopLocation()
-        guard enabled else { return }
         bleState = .connecting
         if retryingSetup {   // our own retry: not at once, or a device that keeps failing is hammered
             retryingSetup = false
             after(LinkPolicy.retryDelay) { [weak self] in
-                guard let self, self.enabled, p == self.peripheral, p.state == .disconnected,
+                guard let self, p == self.peripheral, p.state == .disconnected,
                       self.central.state == .poweredOn else { return }
                 self.central.connect(p)
             }
@@ -699,7 +691,7 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
-        guard enabled, p == peripheral else { return }
+        guard p == peripheral else { return }
         bleState = .connecting
         central.connect(p)
     }
@@ -855,14 +847,13 @@ extension LinkManager: @preconcurrency CBCentralManagerDelegate, @preconcurrency
 extension LinkManager: @preconcurrency CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         locationAuth = manager.authorizationStatus
-        guard enabled else { return }
         if navChar != nil { startLocation() }
         updateRelaunchMonitoring()
         if locationAuth == .authorizedWhenInUse { requestLocationIfNeeded() }   // offer the Always upgrade
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let loc = locations.last else { return }
+        guard sendSpeed, let loc = locations.last else { return }
         lastLocation = loc
         send(loc)
     }

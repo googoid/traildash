@@ -4,13 +4,6 @@ import Foundation
 @main
 struct LinkTest {
     static func main() {
-        // ---- Bluetooth comes on, with or without a peripheral handed back by iOS
-        precondition(LinkPolicy.poweredOn(enabled: true, hasPeripheral: true) == .connect)
-        precondition(LinkPolicy.poweredOn(enabled: true, hasPeripheral: false) == .scan)
-        // the link was switched off in the app: a restored connection is let go, never used
-        precondition(LinkPolicy.poweredOn(enabled: false, hasPeripheral: true) == .drop)
-        precondition(LinkPolicy.poweredOn(enabled: false, hasPeripheral: false) == .scan)
-
         // ---- discovery: anything short of the service and its GPS characteristic is a failure
         precondition(LinkPolicy.discovery(failed: false, serviceFound: true, navFound: true) == .proceed)
         precondition(LinkPolicy.discovery(failed: true, serviceFound: true, navFound: true) == .retry)

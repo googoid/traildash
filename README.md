@@ -191,7 +191,8 @@ and five pages; with TrailDash connected each row shows its current values:
 - **Trips**: the odometer, and **Reset trip** (A + max speed), **Reset trip B** (+ average fuel)
   and **Reset peaks**; each asks first.
 - **Calibration**: **Set level**, car speed correction, air bag sensors, remote IMU forward axis.
-- **Phone Link**: send speed on/off, restart after swipe-away, the Location permission, pairing,
+- **Phone Link**: send speed on/off (off stops only the GPS speed and heading; the app stays
+  connected), restart after swipe-away, the Location permission, pairing,
   connection details and *Forget Device*. This page also works without TrailDash connected.
 - **Advanced**: fuel (LPG / petrol), drive log on/off + interval, OBD probe (bench firmware only), Bluetooth OBD adapter
   (on/off + name), the [SD card's files](#sd-card-files-from-the-phone), firmware revision and
