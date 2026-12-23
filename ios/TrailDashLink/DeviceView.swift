@@ -68,7 +68,7 @@ struct DeviceView: View {
 
     // MARK: Status card
 
-    /// GPS is going to TrailDash right now.
+    /// The link to TrailDash is up and may be used.
     private var live: Bool {
         link.bleState == .connected && link.pairingState != .locked && link.pairingState != .checking
     }
@@ -87,8 +87,10 @@ struct DeviceView: View {
             }
             .accessibilityElement(children: .combine)
 
-            if live {
+            if live, link.sendSpeed {
                 speed
+            } else if live {
+                Text(details(nil)).font(.subheadline).foregroundStyle(.secondary)
             } else if problem == nil {
                 Text("Turn on the ignition. The phone reconnects by itself, also while it is locked.")
                     .font(.subheadline)
@@ -140,8 +142,8 @@ struct DeviceView: View {
         var parts: [String] = []
         if let loc {
             parts.append(String(format: "GPS ± %.0f m", loc.horizontalAccuracy))
-        } else if link.enabled {
-            parts.append("Waiting for GPS")
+        } else {
+            parts.append(link.sendSpeed ? "Waiting for GPS" : "Not sending speed")
         }
         if let km = link.config.odometerKm ?? link.lastOdometer?.km { parts.append("odometer \(Fmt.km(km))") }
         return parts.joined(separator: " · ")
@@ -151,17 +153,17 @@ struct DeviceView: View {
 
     /// What stands between the phone's GPS and TrailDash, the most basic one first.
     private enum Problem {
-        case linkOff, bluetoothOff, bluetoothDenied, locked, locationNotAsked, locationDenied, locationNotAlways
+        case bluetoothOff, bluetoothDenied, locked, locationNotAsked, locationDenied, locationNotAlways
     }
 
     private var problem: Problem? {
-        if !link.enabled { return .linkOff }
         switch link.bleState {
         case .off: return .bluetoothOff
         case .unauthorized: return .bluetoothDenied
         default: break
         }
         if link.pairingState == .locked { return .locked }
+        guard link.sendSpeed else { return nil }   // Location is only for the speed
         switch link.locationAuth {
         case .notDetermined: return .locationNotAsked
         case .denied, .restricted: return .locationDenied
@@ -173,8 +175,6 @@ struct DeviceView: View {
     @ViewBuilder
     private func problemView(_ problem: Problem) -> some View {
         let (title, text): (String, String) = switch problem {
-        case .linkOff:
-            ("Sending is turned off", "The app doesn't look for TrailDash and sends it nothing.")
         case .bluetoothOff:
             ("Bluetooth is off", "Turn Bluetooth on so the phone can reach TrailDash.")
         case .bluetoothDenied:
@@ -194,8 +194,6 @@ struct DeviceView: View {
                 .foregroundStyle(.orange)
             Text(text).font(.subheadline).foregroundStyle(.secondary)
             switch problem {
-            case .linkOff:
-                fixButton("Turn On") { link.enabled = true }
             case .bluetoothOff:
                 EmptyView()
             case .bluetoothDenied, .locationDenied, .locationNotAlways:

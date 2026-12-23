@@ -295,9 +295,9 @@ struct PhoneLinkPage: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Send Speed to TrailDash", isOn: $link.enabled)
+                Toggle("Send Speed to TrailDash", isOn: $link.sendSpeed)
             } footer: {
-                Text("GPS runs only while TrailDash is connected, also with the phone locked. When the car powers up, iOS wakes the app and it reconnects by itself.")
+                Text("Sends the phone's GPS speed and heading. When this is off, the app stays connected for the settings, odometer, files and updates. GPS runs only while TrailDash is connected, also with the phone locked. When the car powers up, iOS wakes the app and it reconnects by itself.")
             }
 
             Section {
@@ -311,7 +311,7 @@ struct PhoneLinkPage: View {
                     Text(authText).foregroundStyle(authOK ? Color.secondary : .orange)
                 }
                 if link.locationAuth == .notDetermined {
-                    Button("Allow Location") { link.requestLocationIfNeeded() }
+                    Button("Allow Location") { link.requestLocation() }
                 }
                 if link.locationAuth != .authorizedAlways && link.locationAuth != .notDetermined {
                     Button("Open Settings") { DeviceView.openSettings() }

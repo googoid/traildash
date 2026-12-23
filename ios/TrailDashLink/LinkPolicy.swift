@@ -27,14 +27,6 @@ enum LinkPolicy {
     /// forgotten a moment ago, a connect that came through late) must change nothing here.
     static func isCurrent(_ id: UUID, current: UUID?) -> Bool { id == current }
 
-    enum Restored: Equatable { case connect, drop, scan }
-    /// Bluetooth came on. iOS may have handed a peripheral back (state restoration), also one
-    /// from before the user switched the link off: that one is let go, not connected.
-    static func poweredOn(enabled: Bool, hasPeripheral: Bool) -> Restored {
-        if !enabled { return hasPeripheral ? .drop : .scan }   // (scanning itself checks `enabled`)
-        return hasPeripheral ? .connect : .scan
-    }
-
     enum Discovery: Equatable { case proceed, retry }
     /// After service and characteristic discovery. An error, or no TrailDash service or GPS
     /// characteristic, is a failed discovery - not old firmware, which has both. Proceeding
